@@ -16,7 +16,8 @@ using Assembly = UnityEditor.Compilation.Assembly;
 static class Program
 {
 	static readonly string PackageRoot = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "../../../.."));
-	static readonly string Fixture = Path.GetFullPath(Path.Combine(PackageRoot, "../../fixtures/unity-app"));
+	// The files OpenIDEA's fixtures/unity-app checks in, as Unity generates them for that project.
+	static readonly string Fixture = Path.Combine(PackageRoot, "Tests~", "Expected");
 	// Everything the checks write goes under this folder, deleted when they finish.
 	static readonly string Scratch = Path.Combine(Path.GetTempPath(), "openidea-unity-" + Guid.NewGuid().ToString("N"));
 	static int s_Failures;
