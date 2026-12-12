@@ -4,6 +4,8 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Net;
+using System.Net.Sockets;
 using System.Runtime.CompilerServices;
 using OpenIdea.Unity.Editor;
 using Unity.CodeEditor;
@@ -52,6 +54,12 @@ static class Program
 		Run(nameof(LeavesPackageScriptsOutUnlessTheirKindIsTicked), LeavesPackageScriptsOutUnlessTheirKindIsTicked);
 		Run(nameof(RegistersAndRecognizesInstallations), RegistersAndRecognizesInstallations);
 		Run(nameof(BuildsTheApplicationArguments), BuildsTheApplicationArguments);
+		Run(nameof(ReadsAndWritesMessages), ReadsAndWritesMessages);
+		Run(nameof(ListensOnLoopbackWhileOpenIdeaIsSelected), ListensOnLoopbackWhileOpenIdeaIsSelected);
+		Run(nameof(AnswersAndRunsCommands), AnswersAndRunsCommands);
+		Run(nameof(RefreshesAsUnityPreferencesSay), RefreshesAsUnityPreferencesSay);
+		Run(nameof(ReleasesThePortForAReloadAndBindsAgain), ReleasesThePortForAReloadAndBindsAgain);
+		Run(nameof(WaitsForAPortInUse), WaitsForAPortInUse);
 		Run(nameof(EveryPackageAssetHasAMetaFile), EveryPackageAssetHasAMetaFile);
 		Console.WriteLine(s_Failures == 0 ? "all checks passed" : $"{s_Failures} check(s) failed");
 		return s_Failures == 0 ? 0 : 1;
@@ -319,6 +327,163 @@ static class Program
 		Check(Launcher.Quote(@"C:\Games\") == "\"C:\\Games\\\\\"", "trailing backslash");
 		Check(Launcher.Quote("a\"b") == "\"a\\\"b\"", "a quote");
 		Check(Launcher.Quote("a\\\"b") == "\"a\\\\\\\"b\"", "a backslash before a quote");
+	}
+
+	static void ReadsAndWritesMessages()
+	{
+		// The bytes com.unity.ide.visualstudio sends for ProjectPath "/é".
+		var bytes = EditorConnection.Write(MessageType.ProjectPath, "/é");
+		Check(bytes.SequenceEqual(new byte[] { 15, 0, 0, 0, 3, 0, 0, 0, 0x2f, 0xc3, 0xa9 }), BitConverter.ToString(bytes));
+		Check(EditorConnection.TryRead(bytes, bytes.Length, out var type, out var value) && type == MessageType.ProjectPath && value == "/é", "round trip");
+		Check(!EditorConnection.TryRead(bytes, 7, out _, out _), "a truncated header");
+		Check(!EditorConnection.TryRead(bytes, 10, out _, out _), "a value longer than the datagram");
+		Check(!EditorConnection.TryRead(new byte[] { 1, 0, 0, 0, 0xff, 0xff, 0xff, 0xff }, 8, out _, out _), "a negative length");
+	}
+
+	/// <summary>Runs the Editor's update loop once, far enough ahead for the once-a-second checks.</summary>
+	static void Tick()
+	{
+		EditorApplication.timeSinceStartup += 2;
+		EditorApplication.update?.Invoke();
+	}
+
+	static void Connect()
+	{
+		RuntimeHelpers.RunClassConstructor(typeof(EditorConnection).TypeHandle);
+		CodeEditor.CurrentEditor = new OpenIdeaEditor();
+		Tick();
+		Check(EditorConnection.LocalEndPoint != null, $"not listening on port {EditorConnection.Port}");
+	}
+
+	static UdpClient NewClient()
+	{
+		var client = new UdpClient(new IPEndPoint(IPAddress.Loopback, 0));
+		client.Connect(IPAddress.Loopback, EditorConnection.Port);
+		return client;
+	}
+
+	/// <summary>Sends a message, then a Ping, and runs the update loop until the Pong: the message is handled by then.</summary>
+	static string Send(UdpClient client, MessageType type, string value = "")
+	{
+		foreach (var bytes in new[] { EditorConnection.Write(type, value), EditorConnection.Write(MessageType.Ping, "") })
+			client.Send(bytes, bytes.Length);
+
+		string answer = null;
+		for (var tries = 0; tries < 500; tries++)
+		{
+			Tick();
+			while (client.Available > 0)
+			{
+				IPEndPoint from = null;
+				var bytes = client.Receive(ref from);
+				Check(EditorConnection.TryRead(bytes, bytes.Length, out var got, out var text), "an unreadable answer");
+				if (got == MessageType.Pong)
+					return answer;
+				Check(got == type, $"{type} was answered with {got}");
+				answer = text;
+			}
+			System.Threading.Thread.Sleep(10);
+		}
+		throw new Exception($"no answer after {type}");
+	}
+
+	static void ListensOnLoopbackWhileOpenIdeaIsSelected()
+	{
+		RuntimeHelpers.RunClassConstructor(typeof(EditorConnection).TypeHandle);
+		CodeEditor.CurrentEditor = null;
+		Tick();
+		Check(EditorConnection.LocalEndPoint == null, "listens with another editor selected");
+
+		Connect();
+		var local = (IPEndPoint)EditorConnection.LocalEndPoint;
+		Check(local.Address.Equals(IPAddress.Loopback), $"listens on {local.Address}, not only on loopback");
+		Check(local.Port == 56000 + Environment.ProcessId % 1000 + 2, $"listens on port {local.Port}");
+
+		CodeEditor.CurrentEditor = null;
+		Tick();
+		Check(EditorConnection.LocalEndPoint == null, "still listens after another editor was selected");
+	}
+
+	static void AnswersAndRunsCommands()
+	{
+		var root = NewProject();
+		Connect();
+		using var client = NewClient();
+
+		Check(Send(client, MessageType.ProjectPath) == root, "the project path");
+		Check(Send(client, MessageType.Version) == OpenIdeaEditor.PackageVersion(), "the package version");
+		Check(Send(client, MessageType.State) == "", "the state in Edit mode");
+
+		Send(client, MessageType.Step);
+		Check(EditorApplication.Steps == 0, "stepped in Edit mode");
+		Send(client, MessageType.Play);
+		Check(EditorApplication.isPlaying, "Play");
+		Send(client, MessageType.Pause);
+		Check(EditorApplication.isPaused, "Pause");
+		Check(Send(client, MessageType.State) == "playing paused", "the state while paused");
+		Send(client, MessageType.Step);
+		Check(EditorApplication.Steps == 1, "Step");
+		Send(client, MessageType.Unpause);
+		Check(!EditorApplication.isPaused, "Unpause");
+		Send(client, MessageType.Stop);
+		Check(!EditorApplication.isPlaying, "Stop");
+
+		EditorApplication.isCompiling = EditorUtility.scriptCompilationFailed = true;
+		Check(Send(client, MessageType.State) == "compiling errors", "the state while compiling");
+		EditorApplication.isCompiling = EditorUtility.scriptCompilationFailed = false;
+
+		// Unknown, empty, malformed and oversized (macOS sends 9216 bytes at most) datagrams leave it answering.
+		Send(client, (MessageType)24, "{}");
+		foreach (var length in new[] { 0, 3, 9000 })
+			client.Send(new byte[length], length);
+		Check(Send(client, MessageType.State) == "", "the state after malformed datagrams");
+	}
+
+	static void RefreshesAsUnityPreferencesSay()
+	{
+		Connect();
+		using var client = NewClient();
+		int Refreshes(string value)
+		{
+			var before = AssetDatabase.Refreshes;
+			Send(client, MessageType.Refresh, value);
+			return AssetDatabase.Refreshes - before;
+		}
+
+		EditorPrefs.SetInt("kAutoRefreshMode", 0);
+		Check(Refreshes("") == 0, "refreshed with Auto Refresh disabled");
+		Check(Refreshes(EditorConnection.ForceRefresh) == 1, "an explicit refresh was skipped");
+		EditorPrefs.SetInt("kAutoRefreshMode", 1);
+		Check(Refreshes("") == 1, "did not refresh with Auto Refresh enabled");
+		EditorPrefs.SetInt("kAutoRefreshMode", 2);
+		Check(Refreshes("") == 1, "did not refresh outside Play mode");
+		EditorApplication.isPlaying = true;
+		Check(Refreshes("") == 0, "refreshed in Play mode with Enabled Outside Playmode");
+		EditorApplication.isPlaying = false;
+	}
+
+	static void ReleasesThePortForAReloadAndBindsAgain()
+	{
+		Connect();
+		AssemblyReloadEvents.Reload();
+		Check(EditorConnection.LocalEndPoint == null, "kept the socket over a domain reload");
+		new UdpClient(new IPEndPoint(IPAddress.Loopback, EditorConnection.Port)).Dispose();
+		Connect();
+		EditorApplication.Quit();
+		Check(EditorConnection.LocalEndPoint == null, "kept the socket after Unity quit");
+	}
+
+	static void WaitsForAPortInUse()
+	{
+		CodeEditor.CurrentEditor = null;
+		Tick();
+		using (new UdpClient(new IPEndPoint(IPAddress.Loopback, EditorConnection.Port)))
+		{
+			CodeEditor.CurrentEditor = new OpenIdeaEditor();
+			Tick();
+			Check(EditorConnection.LocalEndPoint == null, "shared a port another process listens on");
+		}
+		Connect();
 	}
 
 	/// <summary>Unity ignores files without a .meta file in an immutable (git) package.</summary>

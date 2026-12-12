@@ -92,6 +92,7 @@ namespace Unity.CodeEditor
 
 		public static readonly List<IExternalCodeEditor> Registered = new List<IExternalCodeEditor>();
 		public static string CurrentEditorInstallation = "";
+		public static IExternalCodeEditor CurrentEditor;
 		public static void Register(IExternalCodeEditor externalCodeEditor) => Registered.Add(externalCodeEditor);
 	}
 }
@@ -128,6 +129,7 @@ namespace UnityEditor
 		static readonly Dictionary<string, int> s_Ints = new Dictionary<string, int>();
 		public static int GetInt(string key, int defaultValue) => s_Ints.TryGetValue(key, out var value) ? value : defaultValue;
 		public static void SetInt(string key, int value) => s_Ints[key] = value;
+		public static bool GetBool(string key) => GetInt(key, 0) != 0;
 	}
 
 	public static class AssetDatabase
@@ -135,6 +137,8 @@ namespace UnityEditor
 		public static string[] AllAssetPaths = Array.Empty<string>();
 		public static string[] GetAllAssetPaths() => AllAssetPaths;
 		public static bool IsAssetImportWorkerProcess() => false;
+		public static int Refreshes;
+		public static void Refresh() => Refreshes++;
 	}
 
 	public class AssetPostprocessor { }
@@ -149,7 +153,32 @@ namespace UnityEditor
 		public static IList<Type> GetTypesDerivedFrom<T>() => Array.Empty<Type>();
 	}
 
-	public static class EditorUtility { }
+	public static class EditorUtility
+	{
+		public static bool scriptCompilationFailed { get; set; }
+	}
+
+	public static class EditorApplication
+	{
+		public delegate void CallbackFunction();
+		public static CallbackFunction update;
+		public static event Action quitting;
+		public static double timeSinceStartup { get; set; }
+		public static bool isPlaying { get; set; }
+		public static bool isPaused { get; set; }
+		public static bool isCompiling { get; set; }
+		public static bool isPlayingOrWillChangePlaymode => isPlaying;
+		public static int Steps;
+		public static void Step() => Steps++;
+		public static void Quit() => quitting?.Invoke();
+	}
+
+	public static class AssemblyReloadEvents
+	{
+		public delegate void AssemblyReloadCallback();
+		public static event AssemblyReloadCallback beforeAssemblyReload;
+		public static void Reload() => beforeAssemblyReload?.Invoke();
+	}
 
 	public static class EditorGUI
 	{
