@@ -7,6 +7,7 @@ using System.Linq;
 using System.Net;
 using System.Net.Sockets;
 using System.Runtime.CompilerServices;
+using System.Text.Json;
 using OpenIdea.Unity.Editor;
 using Unity.CodeEditor;
 using UnityEditor;
@@ -45,6 +46,7 @@ static class Program
 		// A home without VS Code, so the developer's own extensions never leak into the output.
 		Environment.SetEnvironmentVariable("HOME", NewScratchFolder());
 		Run(nameof(GeneratesTheFixtureProjects), GeneratesTheFixtureProjects);
+		Run(nameof(DeclaresTheUnity7VersionSymbol), DeclaresTheUnity7VersionSymbol);
 		Run(nameof(UpdatesOnlyTheAffectedProjectWhenAScriptIsAdded), UpdatesOnlyTheAffectedProjectWhenAScriptIsAdded);
 		Run(nameof(ListsUnityAnalyzersAndSourceGenerators), ListsUnityAnalyzersAndSourceGenerators);
 		Run(nameof(ListsTheVsCodeUnityExtensionsAnalyzers), ListsTheVsCodeUnityExtensionsAnalyzers);
@@ -144,6 +146,21 @@ static class Program
 		}
 		Check(!File.Exists(Path.Combine(root, "unity-app.sln")), "the .sln next to the .slnx was not removed");
 		Check(!Directory.Exists(Path.Combine(root, ".vscode")), "wrote .vscode");
+	}
+
+	/// <summary>
+	/// Unity 7's project APIs are selected by this symbol. Without the asmdef entry the generator compiles
+	/// Unity 7's legacy path against the older assembly APIs, which do not exist there any more.
+	/// </summary>
+	static void DeclaresTheUnity7VersionSymbol()
+	{
+		var path = Path.Combine(PackageRoot, "Editor", "OpenIdea.Unity.Editor.asmdef");
+		using var document = JsonDocument.Parse(File.ReadAllText(path));
+		var found = document.RootElement.GetProperty("versionDefines").EnumerateArray().Any(define =>
+			define.GetProperty("name").GetString() == "Unity"
+			&& define.GetProperty("expression").GetString() == "7000.0.0a23"
+			&& define.GetProperty("define").GetString() == "UNITY_7000_0_A23_OR_NEWER");
+		Check(found, "the package does not define UNITY_7000_0_A23_OR_NEWER for Unity 7");
 	}
 
 	static void ListsTheVsCodeUnityExtensionsAnalyzers()
