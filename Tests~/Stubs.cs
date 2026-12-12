@@ -130,6 +130,8 @@ namespace UnityEditor
 		public static int GetInt(string key, int defaultValue) => s_Ints.TryGetValue(key, out var value) ? value : defaultValue;
 		public static void SetInt(string key, int value) => s_Ints[key] = value;
 		public static bool GetBool(string key) => GetInt(key, 0) != 0;
+		public static bool HasKey(string key) => s_Ints.ContainsKey(key);
+		public static void Clear() => s_Ints.Clear();
 	}
 
 	public static class AssetDatabase

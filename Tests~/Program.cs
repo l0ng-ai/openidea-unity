@@ -58,6 +58,7 @@ static class Program
 		Run(nameof(ListensOnLoopbackWhileOpenIdeaIsSelected), ListensOnLoopbackWhileOpenIdeaIsSelected);
 		Run(nameof(AnswersAndRunsCommands), AnswersAndRunsCommands);
 		Run(nameof(RefreshesAsUnityPreferencesSay), RefreshesAsUnityPreferencesSay);
+		Run(nameof(RefreshesWhenAutoRefreshHasNoPreference), RefreshesWhenAutoRefreshHasNoPreference);
 		Run(nameof(ReleasesThePortForAReloadAndBindsAgain), ReleasesThePortForAReloadAndBindsAgain);
 		Run(nameof(WaitsForAPortInUse), WaitsForAPortInUse);
 		Run(nameof(EveryPackageAssetHasAMetaFile), EveryPackageAssetHasAMetaFile);
@@ -460,6 +461,22 @@ static class Program
 		EditorApplication.isPlaying = true;
 		Check(Refreshes("") == 0, "refreshed in Play mode with Enabled Outside Playmode");
 		EditorApplication.isPlaying = false;
+	}
+
+	/// <summary>Unity's default is Auto Refresh enabled; no stored preference must not mean disabled.</summary>
+	static void RefreshesWhenAutoRefreshHasNoPreference()
+	{
+		Connect();
+		using var client = NewClient();
+		EditorPrefs.Clear();
+		var before = AssetDatabase.Refreshes;
+		Send(client, MessageType.Refresh, "");
+		Check(AssetDatabase.Refreshes - before == 1, "refreshed with no Auto Refresh preference stored");
+
+		EditorPrefs.SetInt("kAutoRefresh", 0);
+		before = AssetDatabase.Refreshes;
+		Send(client, MessageType.Refresh, "");
+		Check(AssetDatabase.Refreshes == before, "refreshed with the legacy Auto Refresh preference off");
 	}
 
 	static void ReleasesThePortForAReloadAndBindsAgain()
