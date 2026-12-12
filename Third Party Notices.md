@@ -7,7 +7,9 @@ This package contains code from the following project, under its licence.
 `Editor/ProjectGeneration/`, `Editor/FileUtility.cs`, `Editor/Solution*.cs` and `Editor/UnityInstallation.cs`
 are adapted from version 2.0.30 (revision b5604bedb5029c06e42b79cb3f2557509e0b3b20):
 namespace renamed, Visual Studio specific parts (installation lookup, `.vsconfig` and `.vscode` files,
-legacy-style projects) removed.
+legacy-style projects) removed. `Editor/EditorConnection.cs` is adapted from `Editor/Messaging/` and
+`Editor/VisualStudioIntegration.cs` of the same version: it listens on loopback only, and the test runner, usage
+and TCP messages are removed.
 
 ```text
 Visual Studio Editor copyright © 2019 Unity Technologies
