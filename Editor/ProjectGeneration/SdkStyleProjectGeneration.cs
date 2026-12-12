@@ -149,10 +149,11 @@ namespace OpenIdea.Unity.Editor
 
 		internal override void SyncSolution(IEnumerable<Assembly> assemblies)
 		{
-			// make sure we can't have sln and slnx solutions at the same time.
-			FileUtility.SafeDelete(base.SolutionFileImpl());
-
-			base.SyncSolution(assemblies);
+			// Read the legacy .sln before deleting it: external projects it lists must move to the .slnx.
+			var legacySolutionFile = base.SolutionFileImpl();
+			var previousSolution = ParseSolution(legacySolutionFile);
+			FileUtility.SafeDelete(legacySolutionFile);
+			SyncSolution(assemblies, previousSolution);
 		}
 	}
 }
