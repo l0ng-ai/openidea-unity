@@ -551,6 +551,12 @@ static class Program
 			CodeEditor.CurrentEditor = new OpenIdeaEditor();
 			Tick();
 			Check(EditorConnection.LocalEndPoint == null, "shared a port another process listens on");
+
+			int Warnings() => Debug.Messages.Count(message => message.Contains($"UDP port {EditorConnection.Port} is not available"));
+			Check(Warnings() == 0, "warned before the port had time to become free");
+			for (var i = 0; i < 20; i++)
+				Tick();
+			Check(Warnings() == 1, $"warned {Warnings()} times about the port in use");
 		}
 		Connect();
 	}

@@ -10,7 +10,7 @@ running Editor.
 In Unity, open **Window › Package Manager**, choose **+ › Install package from git URL…** and enter:
 
 ```
-https://github.com/l0ng-ai/openidea-unity.git#v1.1.0
+https://github.com/l0ng-ai/openidea-unity.git#v1.1.1
 ```
 
 Then pick OpenIDEA under **Preferences › External Tools › External Script Editor**. See
@@ -29,6 +29,9 @@ with two messages of its own:
   don't compile).
 
 `Refresh` follows Unity's Auto Refresh preference, unless its value is `force`.
+
+When the port is not available for 10 seconds, because another program uses it or the system reserved it, the
+package says so once in the Console and keeps trying. Restarting Unity gives it another port.
 
 ## License
 

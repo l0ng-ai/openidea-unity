@@ -43,10 +43,13 @@ namespace OpenIdea.Unity.Editor
 
 		const int BufferSize = 8 * 1024;
 		const int MaxMessagesPerUpdate = 64;
+		const double SecondsBeforeWarning = 10;
+		const string WarnedKey = "OpenIdea.Unity.Editor.PortWarning";
 
 		static readonly byte[] s_Buffer = new byte[BufferSize];
 		static Socket s_Socket;
 		static double s_NextCheck;
+		static double? s_FailingSince;
 
 #if UNITY_EDITOR_WIN
 		[System.Runtime.InteropServices.DllImport("kernel32.dll", SetLastError = true)]
@@ -115,15 +118,31 @@ namespace OpenIdea.Unity.Editor
 #endif
 				socket.Bind(new IPEndPoint(IPAddress.Loopback, Port));
 				s_Socket = socket;
+				s_FailingSince = null;
 			}
-			catch (SocketException)
+			catch (SocketException e)
 			{
 				socket.Close();
+				WarnOnce(e);
 			}
+		}
+
+		/// <summary>Not at once: the port is often held only for a moment. The session state survives domain reloads.</summary>
+		static void WarnOnce(SocketException e)
+		{
+			var now = EditorApplication.timeSinceStartup;
+			s_FailingSince = s_FailingSince ?? now;
+			if (now - s_FailingSince < SecondsBeforeWarning || SessionState.GetBool(WarnedKey, false))
+				return;
+
+			SessionState.SetBool(WarnedKey, true);
+			Debug.LogWarning($"OpenIDEA can't control this Unity Editor: UDP port {Port} is not available ({e.SocketErrorCode}). "
+				+ "Another program may be using it, or the system may have reserved it. If OpenIDEA still shows Unity as not connected, restart Unity to get another port.");
 		}
 
 		static void Close()
 		{
+			s_FailingSince = null;
 			s_Socket?.Close();
 			s_Socket = null;
 		}

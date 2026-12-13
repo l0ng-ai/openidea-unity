@@ -134,6 +134,13 @@ namespace UnityEditor
 		public static void Clear() => s_Ints.Clear();
 	}
 
+	public static class SessionState
+	{
+		static readonly Dictionary<string, bool> s_Bools = new Dictionary<string, bool>();
+		public static bool GetBool(string key, bool defaultValue) => s_Bools.TryGetValue(key, out var value) ? value : defaultValue;
+		public static void SetBool(string key, bool value) => s_Bools[key] = value;
+	}
+
 	public static class AssetDatabase
 	{
 		public static string[] AllAssetPaths = Array.Empty<string>();
