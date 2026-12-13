@@ -192,8 +192,11 @@ namespace OpenIdea.Unity.Editor
 
 			if (!force)
 			{
-				var legacySetting = EditorPrefs.GetBool("kAutoRefresh");
-				var setting = (AssetPipelineAutoRefreshMode)EditorPrefs.GetInt("kAutoRefreshMode", Convert.ToInt32(legacySetting));
+				// Unity's own default is Auto Refresh enabled. An unset preference is not "off".
+				var legacySetting = EditorPrefs.HasKey("kAutoRefresh") ? EditorPrefs.GetBool("kAutoRefresh") : true;
+				var setting = EditorPrefs.HasKey("kAutoRefreshMode")
+					? (AssetPipelineAutoRefreshMode)EditorPrefs.GetInt("kAutoRefreshMode", 0)
+					: legacySetting ? AssetPipelineAutoRefreshMode.Enabled : AssetPipelineAutoRefreshMode.Disabled;
 				if (setting == AssetPipelineAutoRefreshMode.Disabled)
 					return;
 				if (setting == AssetPipelineAutoRefreshMode.EnabledOutsidePlaymode && EditorApplication.isPlaying)
