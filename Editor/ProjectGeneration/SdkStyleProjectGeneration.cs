@@ -6,6 +6,7 @@
 #if !UNITY_MSBUILD_ENABLED
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using System.Text;
 using UnityEditor.Compilation;
 using UnityEngine;
@@ -132,7 +133,8 @@ namespace OpenIdea.Unity.Editor
 
 		internal override string SolutionText(IEnumerable<Assembly> assemblies, Solution previousSolution = null)
 		{
-			var projects = GetSolutionProjects(assemblies, previousSolution);
+			// A .sln lists its solution folders as projects; a .slnx with such an entry can't be opened.
+			var projects = GetSolutionProjects(assemblies, previousSolution).Where(p => !p.IsSolutionFolderProjectFactory());
 
 			var content = new StringBuilder();
 			content.Append("<Solution>").Append(k_WindowsNewline);
@@ -149,12 +151,14 @@ namespace OpenIdea.Unity.Editor
 
 		internal override void SyncSolution(IEnumerable<Assembly> assemblies)
 		{
-			// Read the legacy .sln before deleting it: external projects it lists must move to the .slnx.
-			var legacySolutionFile = base.SolutionFileImpl();
-			var previousSolution = ParseSolution(legacySolutionFile);
-			FileUtility.SafeDelete(legacySolutionFile);
-			SyncSolution(assemblies, previousSolution);
+			base.SyncSolution(assemblies);
+
+			// make sure we can't have sln and slnx solutions at the same time.
+			FileUtility.SafeDelete(base.SolutionFileImpl());
 		}
+
+		// The first sync after moving from .sln has no .slnx yet: take the external projects from the .sln.
+		internal override Solution PreviousSolution() => base.PreviousSolution() ?? ParseSolution(base.SolutionFileImpl());
 	}
 }
 #endif

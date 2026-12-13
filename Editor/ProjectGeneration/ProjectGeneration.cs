@@ -847,14 +847,11 @@ namespace OpenIdea.Unity.Editor
 				Debug.LogWarning("Project path contains special characters, which can be an issue when opening the solution");
 
 			var solutionFile = SolutionFile();
-			SyncSolution(assemblies, ParseSolution(solutionFile));
+			SyncSolutionFileIfNotChanged(solutionFile, SolutionText(assemblies, PreviousSolution()));
 		}
 
-		/// <summary>Writes the solution for <paramref name="assemblies"/>, keeping what <paramref name="previousSolution"/> had that Unity does not generate.</summary>
-		internal virtual void SyncSolution(IEnumerable<Assembly> assemblies, Solution previousSolution)
-		{
-			SyncSolutionFileIfNotChanged(SolutionFile(), SolutionText(assemblies, previousSolution));
-		}
+		/// <summary>The solution whose external projects the next sync keeps, or null when there is none.</summary>
+		internal virtual Solution PreviousSolution() => ParseSolution(SolutionFile());
 
 		/// <summary>The parsed solution at <paramref name="path"/>, or null when it does not exist.</summary>
 		protected Solution ParseSolution(string path)
