@@ -629,7 +629,7 @@ namespace OpenIdea.Unity.Editor
 			var analyzers = new List<string>(VsCodeUnityAnalyzers());
 			var additionalFilePaths = new List<string>();
 			var rulesetPath = string.Empty;
-			var analyzerConfigPath = string.Empty;
+			var analyzerConfigPaths = new List<string>();
 			var compilerOptions = assembly.compilerOptions;
 
 			// Analyzers + ruleset provided by Unity
@@ -643,20 +643,29 @@ namespace OpenIdea.Unity.Editor
 			var afpProperty = scoType.GetProperty("RoslynAdditionalFilePaths");
 			var acpProperty = scoType.GetProperty("AnalyzerConfigPath");
 			additionalFilePaths.AddRange(afpProperty?.GetValue(compilerOptions) as string[] ?? Array.Empty<string>());
-			analyzerConfigPath = acpProperty?.GetValue(compilerOptions) as string ?? analyzerConfigPath;
+			var analyzerConfig = acpProperty?.GetValue(compilerOptions) as string;
+			if (!string.IsNullOrEmpty(analyzerConfig))
+				analyzerConfigPaths.Add(analyzerConfig);
 #elif UNITY_2022_2_OR_NEWER
 			additionalFilePaths.AddRange(compilerOptions.RoslynAdditionalFilePaths);
-			analyzerConfigPath = compilerOptions.AnalyzerConfigPath;
+			if (!string.IsNullOrEmpty(compilerOptions.AnalyzerConfigPath))
+				analyzerConfigPaths.Add(compilerOptions.AnalyzerConfigPath);
 #endif
 
 			// Analyzers and additional files provided by csc.rsp
 			analyzers.AddRange(GetOtherArguments(responseFileData, "analyzer"));
 			analyzers.AddRange(GetOtherArguments(responseFileData, "a"));
 			additionalFilePaths.AddRange(GetOtherArguments(responseFileData, "additionalfile"));
+			foreach (var value in GetOtherArguments(responseFileData, "analyzerconfig"))
+				analyzerConfigPaths.AddRange(value.Split(';'));
 
 			properties.RulesetPath = ToNormalizedPath(rulesetPath);
 			properties.Analyzers = ToNormalizedPaths(analyzers);
-			properties.AnalyzerConfigPath = ToNormalizedPath(analyzerConfigPath);
+			properties.AnalyzerConfigPaths = analyzerConfigPaths
+				.Where(path => !string.IsNullOrEmpty(path))
+				.Select(ToProjectPath)
+				.Distinct(StringComparer.OrdinalIgnoreCase)
+				.ToArray();
 			properties.AdditionalFilePaths = ToNormalizedPaths(additionalFilePaths);
 		}
 
@@ -700,6 +709,16 @@ namespace OpenIdea.Unity.Editor
 			return path
 				.MakeAbsolutePath()
 				.NormalizePathSeparators();
+		}
+
+		/// <summary>Response-file paths are relative to the Unity project, not the process directory.</summary>
+		private string ToProjectPath(string path)
+		{
+			if (string.IsNullOrEmpty(path))
+				return string.Empty;
+
+			var combined = Path.IsPathRooted(path) ? path : Path.Combine(ProjectDirectory, path);
+			return Path.GetFullPath(combined).NormalizePathSeparators();
 		}
 
 		private string[] ToNormalizedPaths(IEnumerable<string> values)
@@ -800,10 +819,13 @@ namespace OpenIdea.Unity.Editor
 				headerBuilder.Append(@"  </ItemGroup>").Append(k_WindowsNewline);
 			}
 
-			if (!string.IsNullOrEmpty(properties.AnalyzerConfigPath))
+			if (properties.AnalyzerConfigPaths.Any())
 			{
 				headerBuilder.Append(@"  <ItemGroup>").Append(k_WindowsNewline);
-				headerBuilder.Append(@"    <EditorConfigFiles Include=""").Append(properties.AnalyzerConfigPath).Append(@""" />").Append(k_WindowsNewline);
+				foreach (var analyzerConfigPath in properties.AnalyzerConfigPaths)
+				{
+					headerBuilder.Append(@"    <EditorConfigFiles Include=""").Append(analyzerConfigPath).Append(@""" />").Append(k_WindowsNewline);
+				}
 				headerBuilder.Append(@"  </ItemGroup>").Append(k_WindowsNewline);
 			}
 

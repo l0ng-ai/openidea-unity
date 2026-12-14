@@ -51,6 +51,8 @@ static class Program
 		Run(nameof(UpdatesOnlyTheAffectedProjectWhenAScriptIsAdded), UpdatesOnlyTheAffectedProjectWhenAScriptIsAdded);
 		Run(nameof(ListsUnityAnalyzersAndSourceGenerators), ListsUnityAnalyzersAndSourceGenerators);
 		Run(nameof(ListsTheVsCodeUnityExtensionsAnalyzers), ListsTheVsCodeUnityExtensionsAnalyzers);
+		Run(nameof(ListsCscRspAnalyzerConfigs), ListsCscRspAnalyzerConfigs);
+		Run(nameof(KeepsTheCompilerProvidedAnalyzerConfig), KeepsTheCompilerProvidedAnalyzerConfig);
 		Run(nameof(PicksTheNewestVsCodeUnityExtensionByVersion), PicksTheNewestVsCodeUnityExtensionByVersion);
 		Run(nameof(KeepsTheUncPrefixWhenCollapsingSeparators), KeepsTheUncPrefixWhenCollapsingSeparators);
 		Run(nameof(FindsAppImagesInAnyCaseAndSkipsUnreadableFolders), FindsAppImagesInAnyCaseAndSkipsUnreadableFolders);
@@ -222,6 +224,52 @@ static class Program
 		{
 			Directory.Delete(Path.Combine(home, ".vscode"), true);
 		}
+	}
+
+	/// <summary>Options whose response file carries the given csc arguments.</summary>
+	static ScriptCompilerOptions CscRsp(params string[] arguments)
+	{
+		const string path = "Assets/csc.rsp";
+		CompilationPipeline.ResponseFiles[path] = new ResponseFileData { OtherArguments = arguments };
+		return new ScriptCompilerOptions { ResponseFiles = new[] { path } };
+	}
+
+	static void ListsCscRspAnalyzerConfigs()
+	{
+		try
+		{
+			var options = CscRsp(
+				"-analyzerconfig:Assets/One.editorconfig",
+				"-analyzerconfig:Assets/Two.editorconfig;Assets/Three.editorconfig",
+				"-analyzerconfig:Assets/One.editorconfig");
+			options.AnalyzerConfigPath = "UnityStubs/Generated.editorconfig";
+			var root = NewProject(options);
+			NewGenerator().Sync();
+			var project = File.ReadAllText(Path.Combine(root, "Assembly-CSharp.csproj"));
+			foreach (var name in new[] { "One.editorconfig", "Two.editorconfig", "Three.editorconfig" })
+			{
+				var path = Path.Combine(root, "Assets", name).NormalizePathSeparators();
+				Check(project.Contains($"<EditorConfigFiles Include=\"{path}\" />"), $"{name} is not listed:\n" + project);
+			}
+
+			Check(project.Contains("UnityStubs/Generated.editorconfig"), "the compiler-provided config is missing:\n" + project);
+			var duplicates = project.Split(new[] { "One.editorconfig" }, StringSplitOptions.None).Length - 1;
+			Check(duplicates == 1, $"One.editorconfig listed {duplicates} times:\n" + project);
+		}
+		finally
+		{
+			CompilationPipeline.ResponseFiles.Clear();
+		}
+	}
+
+	static void KeepsTheCompilerProvidedAnalyzerConfig()
+	{
+		var options = new ScriptCompilerOptions { AnalyzerConfigPath = "UnityStubs/Generated.editorconfig" };
+		var root = NewProject(options);
+		NewGenerator().Sync();
+		var project = File.ReadAllText(Path.Combine(root, "Assembly-CSharp.csproj"));
+		var path = Path.Combine(root, "UnityStubs/Generated.editorconfig").NormalizePathSeparators();
+		Check(project.Contains($"<EditorConfigFiles Include=\"{path}\" />"), "the compiler-provided config is missing:\n" + project);
 	}
 
 	static void PicksTheNewestVsCodeUnityExtensionByVersion()
