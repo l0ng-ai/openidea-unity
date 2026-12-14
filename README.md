@@ -10,8 +10,11 @@ running Editor.
 In Unity, open **Window › Package Manager**, choose **+ › Install package from git URL…** and enter:
 
 ```
-https://github.com/l0ng-ai/openidea-unity.git#v1.1.2
+https://github.com/l0ng-ai/openidea-unity.git#stable
 ```
+
+`stable` is the latest release. Unity keeps the commit it installed in `Packages/packages-lock.json`: to get a newer
+release, install the same address again. A tag such as `#v1.1.2` pins one version.
 
 Then pick OpenIDEA under **Preferences › External Tools › External Script Editor**. See
 [Unity](https://github.com/l0ng-ai/openidea/blob/main/docs/en/languages/unity.mdx) in the OpenIDEA

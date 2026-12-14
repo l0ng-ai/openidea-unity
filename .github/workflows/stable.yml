@@ -1,0 +1,23 @@
+name: Stable branch
+
+# The install address OpenIDEA and its documentation use is `#stable`: each release tag moves it.
+on:
+  push:
+    tags: ["v[0-9]+.[0-9]+.[0-9]+"]
+
+permissions:
+  contents: write
+
+concurrency:
+  group: stable-branch
+
+jobs:
+  move:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      # Without --force: an older tag never moves the branch back.
+      - run: git push origin "HEAD:refs/heads/stable"
