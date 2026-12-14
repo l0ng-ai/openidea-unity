@@ -623,6 +623,92 @@ namespace OpenIdea.Unity.Editor
 			}
 		}
 
+		private static IEnumerable<(string Key, string Value)> CompilerArguments(ResponseFileData[] responseFileData)
+		{
+			foreach (var argument in responseFileData.SelectMany(x => x.OtherArguments))
+			{
+				if (string.IsNullOrEmpty(argument))
+					continue;
+
+				var trimmed = argument.Trim();
+				if (!trimmed.StartsWith("/") && !trimmed.StartsWith("-"))
+					continue;
+
+				var index = trimmed.IndexOf(':');
+				var key = (index < 0 ? trimmed : trimmed.Substring(0, index)).Substring(1);
+				var value = index < 0 ? string.Empty : trimmed.Substring(index + 1).Trim();
+				yield return (key, value);
+			}
+		}
+
+		private static IEnumerable<string> SplitCodes(string value)
+			=> value
+				.Split(new[] { ';', ',' }, StringSplitOptions.RemoveEmptyEntries)
+				.Select(code => code.Trim())
+				.Where(code => code.Length > 0);
+
+		internal static string[] GetNoWarn(ResponseFileData[] responseFileData)
+		{
+			var codes = new List<string>();
+			foreach (var (key, value) in CompilerArguments(responseFileData))
+			{
+				if (key.Equals("nowarn", StringComparison.OrdinalIgnoreCase))
+					codes.AddRange(SplitCodes(value));
+			}
+
+			return codes.Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+		}
+
+		internal static string GetWarningLevel(ResponseFileData[] responseFileData)
+		{
+			var level = string.Empty;
+			foreach (var (key, value) in CompilerArguments(responseFileData))
+			{
+				if (!key.Equals("warn", StringComparison.OrdinalIgnoreCase) || string.IsNullOrEmpty(value))
+					continue;
+
+				if (int.TryParse(value, out var parsed) && parsed >= 0 && parsed <= 4)
+					level = value;
+			}
+
+			return level;
+		}
+
+		internal static string GetWarningsAsErrors(ResponseFileData[] responseFileData)
+		{
+			var spec = string.Empty;
+			foreach (var (key, value) in CompilerArguments(responseFileData))
+			{
+				if (!key.StartsWith("warnaserror", StringComparison.OrdinalIgnoreCase))
+					continue;
+
+				var suffix = key.Substring("warnaserror".Length);
+				if (suffix == "-")
+				{
+					if (string.IsNullOrEmpty(value))
+						spec = "false";
+				}
+				else if (!string.IsNullOrEmpty(value))
+					spec = string.Join(";", SplitCodes(value));
+				else
+					spec = "true";
+			}
+
+			return spec;
+		}
+
+		internal static string GetWarningsNotAsErrors(ResponseFileData[] responseFileData)
+		{
+			var codes = new List<string>();
+			foreach (var (key, value) in CompilerArguments(responseFileData))
+			{
+				if (key.Equals("warnaserror-", StringComparison.OrdinalIgnoreCase) && !string.IsNullOrEmpty(value))
+					codes.AddRange(SplitCodes(value));
+			}
+
+			return string.Join(";", codes.Distinct(StringComparer.OrdinalIgnoreCase));
+		}
+
 		private void SetAnalyzerAndSourceGeneratorProperties(Assembly assembly, ResponseFileData[] responseFileData, ProjectProperties properties)
 		{
 			// Microsoft.Unity.Analyzers from the VS Code Unity extension, as the Visual Studio Editor package lists it.
@@ -730,6 +816,10 @@ namespace OpenIdea.Unity.Editor
 				// RSP alterable
 				Defines = assembly.defines.Concat(responseFileData.SelectMany(x => x.Defines)).Distinct().ToArray(),
 				Unsafe = assembly.compilerOptions.AllowUnsafeCode | responseFileData.Any(x => x.Unsafe),
+				NoWarn = GetNoWarn(responseFileData),
+				WarningLevel = GetWarningLevel(responseFileData),
+				WarningsAsErrors = GetWarningsAsErrors(responseFileData),
+				WarningsNotAsErrors = GetWarningsNotAsErrors(responseFileData),
 				// VSTU Flavoring
 				FlavoringProjectType = projectType + ":" + (int)projectType,
 				FlavoringBuildTarget = EditorUserBuildSettings.activeBuildTarget + ":" + (int)EditorUserBuildSettings.activeBuildTarget,
@@ -772,12 +862,22 @@ namespace OpenIdea.Unity.Editor
 
 		internal void GetProjectHeaderProperties(ProjectProperties properties, StringBuilder headerBuilder)
 		{
-			const string NoWarn = "0169;USG0001";
+			var noWarn = new[] { "0169", "USG0001" }
+				.Concat(properties.NoWarn ?? Array.Empty<string>())
+				.Distinct(StringComparer.OrdinalIgnoreCase);
 
 			headerBuilder.Append(@"  <PropertyGroup>").Append(k_WindowsNewline);
-			headerBuilder.Append(@"    <NoWarn>").Append(NoWarn).Append("</NoWarn>").Append(k_WindowsNewline);
+			headerBuilder.Append(@"    <NoWarn>").Append(string.Join(";", noWarn)).Append("</NoWarn>").Append(k_WindowsNewline);
 			headerBuilder.Append(@"    <DefineConstants>").Append(string.Join(";", properties.Defines)).Append(@"</DefineConstants>").Append(k_WindowsNewline);
 			headerBuilder.Append(@"    <AllowUnsafeBlocks>").Append(properties.Unsafe).Append(@"</AllowUnsafeBlocks>").Append(k_WindowsNewline);
+			if (!string.IsNullOrEmpty(properties.WarningLevel))
+				headerBuilder.Append(@"    <WarningLevel>").Append(properties.WarningLevel).Append("</WarningLevel>").Append(k_WindowsNewline);
+			if (properties.WarningsAsErrors == "true" || properties.WarningsAsErrors == "false")
+				headerBuilder.Append(@"    <TreatWarningsAsErrors>").Append(properties.WarningsAsErrors).Append("</TreatWarningsAsErrors>").Append(k_WindowsNewline);
+			else if (!string.IsNullOrEmpty(properties.WarningsAsErrors))
+				headerBuilder.Append(@"    <WarningsAsErrors>").Append(properties.WarningsAsErrors).Append("</WarningsAsErrors>").Append(k_WindowsNewline);
+			if (!string.IsNullOrEmpty(properties.WarningsNotAsErrors))
+				headerBuilder.Append(@"    <WarningsNotAsErrors>").Append(properties.WarningsNotAsErrors).Append("</WarningsNotAsErrors>").Append(k_WindowsNewline);
 			headerBuilder.Append(@"  </PropertyGroup>").Append(k_WindowsNewline);
 		}
 

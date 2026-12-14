@@ -51,6 +51,9 @@ static class Program
 		Run(nameof(UpdatesOnlyTheAffectedProjectWhenAScriptIsAdded), UpdatesOnlyTheAffectedProjectWhenAScriptIsAdded);
 		Run(nameof(ListsUnityAnalyzersAndSourceGenerators), ListsUnityAnalyzersAndSourceGenerators);
 		Run(nameof(ListsTheVsCodeUnityExtensionsAnalyzers), ListsTheVsCodeUnityExtensionsAnalyzers);
+		Run(nameof(ReadsCscRspWarningOptions), ReadsCscRspWarningOptions);
+		Run(nameof(KeepsDefaultWarningPolicyWithoutCscRsp), KeepsDefaultWarningPolicyWithoutCscRsp);
+		Run(nameof(ReadsBareAndDisabledWarningsAsErrors), ReadsBareAndDisabledWarningsAsErrors);
 		Run(nameof(PicksTheNewestVsCodeUnityExtensionByVersion), PicksTheNewestVsCodeUnityExtensionByVersion);
 		Run(nameof(KeepsTheUncPrefixWhenCollapsingSeparators), KeepsTheUncPrefixWhenCollapsingSeparators);
 		Run(nameof(FindsAppImagesInAnyCaseAndSkipsUnreadableFolders), FindsAppImagesInAnyCaseAndSkipsUnreadableFolders);
@@ -221,6 +224,94 @@ static class Program
 		finally
 		{
 			Directory.Delete(Path.Combine(home, ".vscode"), true);
+		}
+	}
+
+	/// <summary>Options whose response file carries the given csc arguments.</summary>
+	static ScriptCompilerOptions CscRsp(params string[] arguments)
+	{
+		const string path = "Assets/csc.rsp";
+		CompilationPipeline.ResponseFiles[path] = new ResponseFileData { OtherArguments = arguments };
+		return new ScriptCompilerOptions { ResponseFiles = new[] { path } };
+	}
+
+	static void ReadsCscRspWarningOptions()
+	{
+		try
+		{
+			var root = NewProject(CscRsp("-nowarn:CS0618", "-warnaserror:CS0168", "-warn:0"));
+			NewGenerator().Sync();
+			var project = File.ReadAllText(Path.Combine(root, "Assembly-CSharp.csproj"));
+			Check(project.Contains("<NoWarn>0169;USG0001;CS0618</NoWarn>"), "NoWarn did not merge:\n" + project);
+			Check(project.Contains("<WarningLevel>0</WarningLevel>"), "WarningLevel missing:\n" + project);
+			Check(project.Contains("<WarningsAsErrors>CS0168</WarningsAsErrors>"), "WarningsAsErrors missing:\n" + project);
+		}
+		finally
+		{
+			CompilationPipeline.ResponseFiles.Clear();
+		}
+	}
+
+	static void KeepsDefaultWarningPolicyWithoutCscRsp()
+	{
+		var root = NewProject(new ScriptCompilerOptions());
+		NewGenerator().Sync();
+		var project = File.ReadAllText(Path.Combine(root, "Assembly-CSharp.csproj"));
+		Check(project.Contains("<NoWarn>0169;USG0001</NoWarn>"), "default NoWarn changed:\n" + project);
+		Check(!project.Contains("<WarningLevel>"), "unexpected WarningLevel:\n" + project);
+		Check(!project.Contains("<WarningsAsErrors>"), "unexpected WarningsAsErrors:\n" + project);
+		Check(!project.Contains("<TreatWarningsAsErrors>"), "unexpected TreatWarningsAsErrors:\n" + project);
+	}
+
+	static void ReadsBareAndDisabledWarningsAsErrors()
+	{
+		try
+		{
+			var root = NewProject(CscRsp("-warnaserror", "-warnaserror-"));
+			NewGenerator().Sync();
+			var project = File.ReadAllText(Path.Combine(root, "Assembly-CSharp.csproj"));
+			Check(project.Contains("<TreatWarningsAsErrors>false</TreatWarningsAsErrors>"), "the last -warnaserror- did not win:\n" + project);
+		}
+		finally
+		{
+			CompilationPipeline.ResponseFiles.Clear();
+		}
+
+		try
+		{
+			var root = NewProject(CscRsp("-warnaserror+"));
+			NewGenerator().Sync();
+			var project = File.ReadAllText(Path.Combine(root, "Assembly-CSharp.csproj"));
+			Check(project.Contains("<TreatWarningsAsErrors>true</TreatWarningsAsErrors>"), "bare -warnaserror+ did not enable it:\n" + project);
+		}
+		finally
+		{
+			CompilationPipeline.ResponseFiles.Clear();
+		}
+
+		try
+		{
+			var root = NewProject(CscRsp("-warnaserror-:CS0618"));
+			NewGenerator().Sync();
+			var project = File.ReadAllText(Path.Combine(root, "Assembly-CSharp.csproj"));
+			Check(project.Contains("<WarningsNotAsErrors>CS0618</WarningsNotAsErrors>"), "WarningsNotAsErrors missing:\n" + project);
+		}
+		finally
+		{
+			CompilationPipeline.ResponseFiles.Clear();
+		}
+
+		try
+		{
+			var root = NewProject(CscRsp("-warnaserror", "-warnaserror-:CS0618"));
+			NewGenerator().Sync();
+			var project = File.ReadAllText(Path.Combine(root, "Assembly-CSharp.csproj"));
+			Check(project.Contains("<TreatWarningsAsErrors>true</TreatWarningsAsErrors>"), "a code exception disabled all warnings as errors:\n" + project);
+			Check(project.Contains("<WarningsNotAsErrors>CS0618</WarningsNotAsErrors>"), "WarningsNotAsErrors missing after -warnaserror:\n" + project);
+		}
+		finally
+		{
+			CompilationPipeline.ResponseFiles.Clear();
 		}
 	}
 

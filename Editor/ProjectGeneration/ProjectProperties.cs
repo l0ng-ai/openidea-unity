@@ -22,6 +22,10 @@ namespace OpenIdea.Unity.Editor
 		public string Nullable { get; set; } = string.Empty;
 		public string[] Defines { get; set; } = Array.Empty<string>();
 		public bool Unsafe { get; set; } = false;
+		public string[] NoWarn { get; set; } = Array.Empty<string>();
+		public string WarningLevel { get; set; } = string.Empty;
+		public string WarningsAsErrors { get; set; } = string.Empty;
+		public string WarningsNotAsErrors { get; set; } = string.Empty;
 
 		// VSTU Flavouring
 		public string FlavoringProjectType { get; set; } = string.Empty;
