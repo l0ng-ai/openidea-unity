@@ -51,6 +51,13 @@ static class Program
 		Run(nameof(UpdatesOnlyTheAffectedProjectWhenAScriptIsAdded), UpdatesOnlyTheAffectedProjectWhenAScriptIsAdded);
 		Run(nameof(ListsUnityAnalyzersAndSourceGenerators), ListsUnityAnalyzersAndSourceGenerators);
 		Run(nameof(ListsTheVsCodeUnityExtensionsAnalyzers), ListsTheVsCodeUnityExtensionsAnalyzers);
+		Run(nameof(BundlesTheUnityAnalyzers), BundlesTheUnityAnalyzers);
+		Run(nameof(DeduplicatesTheBundledAnalyzerWithVsCode), DeduplicatesTheBundledAnalyzerWithVsCode);
+		Run(nameof(BundledAnalyzersCanBeDisabled), BundledAnalyzersCanBeDisabled);
+		Run(nameof(WritesTheEditorConfigFallbackWithoutAUnityAnalyzer), WritesTheEditorConfigFallbackWithoutAUnityAnalyzer);
+		Run(nameof(RemovesTheEditorConfigFallbackWhenTheBundledAnalyzerIsActive), RemovesTheEditorConfigFallbackWhenTheBundledAnalyzerIsActive);
+		Run(nameof(LeavesAUserConfiguredEditorConfigRuleAlone), LeavesAUserConfiguredEditorConfigRuleAlone);
+		Run(nameof(KeepsEditorConfigLineEndings), KeepsEditorConfigLineEndings);
 		Run(nameof(PicksTheNewestVsCodeUnityExtensionByVersion), PicksTheNewestVsCodeUnityExtensionByVersion);
 		Run(nameof(KeepsTheUncPrefixWhenCollapsingSeparators), KeepsTheUncPrefixWhenCollapsingSeparators);
 		Run(nameof(FindsAppImagesInAnyCaseAndSkipsUnreadableFolders), FindsAppImagesInAnyCaseAndSkipsUnreadableFolders);
@@ -221,6 +228,165 @@ static class Program
 		finally
 		{
 			Directory.Delete(Path.Combine(home, ".vscode"), true);
+		}
+	}
+
+	/// <summary>A package installation with the bundled analyzer next to the Editor sources.</summary>
+	static string NewPackageWithBundledAnalyzer()
+	{
+		var root = NewScratchFolder();
+		var analyzers = Directory.CreateDirectory(Path.Combine(root, "Editor", "Analyzers~")).FullName;
+		File.WriteAllText(Path.Combine(analyzers, OpenIdeaAnalyzers.FileName), "");
+		PackageInfo.ForAssembly = new PackageInfo { resolvedPath = root };
+		return root;
+	}
+
+	static void BundlesTheUnityAnalyzers()
+	{
+		var package = NewPackageWithBundledAnalyzer();
+		try
+		{
+			OpenIdeaAnalyzers.Enabled = true;
+			var root = NewProject(new ScriptCompilerOptions());
+			NewGenerator().Sync();
+			var project = File.ReadAllText(Path.Combine(root, "Assembly-CSharp.csproj"));
+			var bundled = Path.Combine(package, "Editor", "Analyzers~", OpenIdeaAnalyzers.FileName).NormalizePathSeparators();
+			Check(project.Contains($"<Analyzer Include=\"{bundled}\" />"), "the bundled analyzer is not listed:\n" + project);
+		}
+		finally
+		{
+			PackageInfo.ForAssembly = null;
+			OpenIdeaAnalyzers.Enabled = true;
+		}
+	}
+
+	static void DeduplicatesTheBundledAnalyzerWithVsCode()
+	{
+		var package = NewPackageWithBundledAnalyzer();
+		var home = Environment.GetEnvironmentVariable("HOME");
+		try
+		{
+			OpenIdeaAnalyzers.Enabled = true;
+			var analyzers = Directory.CreateDirectory(Path.Combine(home, ".vscode", "extensions", "visualstudiotoolsforunity.vstuc-1.2.1", "Analyzers")).FullName;
+			File.WriteAllText(Path.Combine(analyzers, OpenIdeaAnalyzers.FileName), "");
+			var root = NewProject(new ScriptCompilerOptions());
+			NewGenerator().Sync();
+			var project = File.ReadAllText(Path.Combine(root, "Assembly-CSharp.csproj"));
+			var listed = project.Split('\n')
+				.Where(line => line.Contains("<Analyzer Include=") && line.Contains(OpenIdeaAnalyzers.FileName))
+				.ToArray();
+			Check(listed.Length == 1, $"listed {OpenIdeaAnalyzers.FileName} {listed.Length} times:\n" + project);
+			var bundled = Path.Combine(package, "Editor", "Analyzers~", OpenIdeaAnalyzers.FileName).NormalizePathSeparators();
+			Check(listed[0].Contains(bundled), "the VS Code copy won over the bundled one");
+		}
+		finally
+		{
+			PackageInfo.ForAssembly = null;
+			OpenIdeaAnalyzers.Enabled = true;
+			Directory.Delete(Path.Combine(home, ".vscode"), true);
+		}
+	}
+
+	static void BundledAnalyzersCanBeDisabled()
+	{
+		var package = NewPackageWithBundledAnalyzer();
+		try
+		{
+			OpenIdeaAnalyzers.Enabled = false;
+			var root = NewProject(new ScriptCompilerOptions());
+			NewGenerator().Sync();
+			var project = File.ReadAllText(Path.Combine(root, "Assembly-CSharp.csproj"));
+			var bundled = Path.Combine(package, "Editor", "Analyzers~", OpenIdeaAnalyzers.FileName).NormalizePathSeparators();
+			Check(!project.Contains(bundled), "listed the bundled analyzer while disabled:\n" + project);
+		}
+		finally
+		{
+			PackageInfo.ForAssembly = null;
+			OpenIdeaAnalyzers.Enabled = true;
+		}
+	}
+
+	/// <summary>Without the package and without VS Code, the editorconfig fallback is the only suppression.</summary>
+	static void WritesTheEditorConfigFallbackWithoutAUnityAnalyzer()
+	{
+		PackageInfo.ForAssembly = null;
+		OpenIdeaAnalyzers.Enabled = false;
+		try
+		{
+			var root = NewProject(new ScriptCompilerOptions());
+			NewGenerator().Sync();
+			var path = Path.Combine(root, ".editorconfig");
+			Check(File.Exists(path), "no .editorconfig was written");
+			var text = File.ReadAllText(path);
+			Check(text.Contains("[*.cs]"), "the fallback section is missing:\n" + text);
+			Check(text.Contains("dotnet_diagnostic.IDE0051.severity = none"), "the IDE0051 rule is missing:\n" + text);
+		}
+		finally
+		{
+			OpenIdeaAnalyzers.Enabled = true;
+		}
+	}
+
+	static void RemovesTheEditorConfigFallbackWhenTheBundledAnalyzerIsActive()
+	{
+		var package = NewPackageWithBundledAnalyzer();
+		try
+		{
+			const string existing = "root = true\n";
+			var root = NewProject(new ScriptCompilerOptions());
+			var path = Path.Combine(root, ".editorconfig");
+			File.WriteAllText(path, existing);
+
+			OpenIdeaAnalyzers.Enabled = false;
+			NewGenerator().Sync();
+			Check(File.ReadAllText(path).Contains("dotnet_diagnostic.IDE0051.severity = none"), "the fallback was not written first");
+
+			OpenIdeaAnalyzers.Enabled = true;
+			NewGenerator().Sync();
+			Check(File.ReadAllText(path) == existing, "the fallback was not removed:\n" + File.ReadAllText(path));
+		}
+		finally
+		{
+			PackageInfo.ForAssembly = null;
+			OpenIdeaAnalyzers.Enabled = true;
+		}
+	}
+
+	static void LeavesAUserConfiguredEditorConfigRuleAlone()
+	{
+		PackageInfo.ForAssembly = null;
+		OpenIdeaAnalyzers.Enabled = false;
+		try
+		{
+			const string existing = "[*.cs]\ndotnet_diagnostic.IDE0051.severity = warning\n";
+			var root = NewProject(new ScriptCompilerOptions());
+			var path = Path.Combine(root, ".editorconfig");
+			File.WriteAllText(path, existing);
+			NewGenerator().Sync();
+			Check(File.ReadAllText(path) == existing, "a user rule was changed:\n" + File.ReadAllText(path));
+		}
+		finally
+		{
+			OpenIdeaAnalyzers.Enabled = true;
+		}
+	}
+
+	static void KeepsEditorConfigLineEndings()
+	{
+		PackageInfo.ForAssembly = null;
+		OpenIdeaAnalyzers.Enabled = false;
+		try
+		{
+			var root = NewProject(new ScriptCompilerOptions());
+			var path = Path.Combine(root, ".editorconfig");
+			File.WriteAllText(path, "root = true\r\n");
+			NewGenerator().Sync();
+			var text = File.ReadAllText(path);
+			Check(text.Contains("\r\n[*.cs]\r\n"), "the fallback is not CRLF:\n" + text);
+		}
+		finally
+		{
+			OpenIdeaAnalyzers.Enabled = true;
 		}
 	}
 

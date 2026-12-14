@@ -161,6 +161,16 @@ namespace OpenIdea.Unity.Editor
 			}
 
 			OnGeneratedCSProjectFiles();
+
+			OpenIdeaEditorConfig.Sync(ProjectDirectory, UnityAnalyzersSuppressUnusedMembers());
+		}
+
+		/// <summary>True when the package injects a Unity analyzer that suppresses IDE0051 precisely.</summary>
+		static bool UnityAnalyzersSuppressUnusedMembers()
+		{
+			if (OpenIdeaAnalyzers.Enabled && OpenIdeaAnalyzers.BundledPath() != null)
+				return true;
+			return VsCodeUnityAnalyzers().Length > 0;
 		}
 
 		public bool HasSolutionBeenGenerated()
@@ -625,8 +635,15 @@ namespace OpenIdea.Unity.Editor
 
 		private void SetAnalyzerAndSourceGeneratorProperties(Assembly assembly, ResponseFileData[] responseFileData, ProjectProperties properties)
 		{
-			// Microsoft.Unity.Analyzers from the VS Code Unity extension, as the Visual Studio Editor package lists it.
-			var analyzers = new List<string>(VsCodeUnityAnalyzers());
+			// Microsoft.Unity.Analyzers bundled with this package, then the one from the VS Code Unity extension.
+			var analyzers = new List<string>();
+			if (OpenIdeaAnalyzers.Enabled)
+			{
+				var bundled = OpenIdeaAnalyzers.BundledPath();
+				if (!string.IsNullOrEmpty(bundled))
+					analyzers.Add(bundled);
+			}
+			analyzers.AddRange(VsCodeUnityAnalyzers());
 			var additionalFilePaths = new List<string>();
 			var rulesetPath = string.Empty;
 			var analyzerConfigPath = string.Empty;
@@ -655,7 +672,7 @@ namespace OpenIdea.Unity.Editor
 			additionalFilePaths.AddRange(GetOtherArguments(responseFileData, "additionalfile"));
 
 			properties.RulesetPath = ToNormalizedPath(rulesetPath);
-			properties.Analyzers = ToNormalizedPaths(analyzers);
+			properties.Analyzers = ToNormalizedPaths(DistinctByFileName(analyzers));
 			properties.AnalyzerConfigPath = ToNormalizedPath(analyzerConfigPath);
 			properties.AdditionalFilePaths = ToNormalizedPaths(additionalFilePaths);
 		}
@@ -693,6 +710,22 @@ namespace OpenIdea.Unity.Editor
 			return analyzers != null && Directory.Exists(analyzers)
 				? Directory.GetFiles(analyzers, "*Analyzers.dll", SearchOption.AllDirectories)
 				: Array.Empty<string>();
+		}
+
+		/// <summary>
+		/// Roslyn rejects the same analyzer twice, and two sources can vendor it under different roots.
+		/// Identity is the file name, so the first path wins and the duplicate is dropped.
+		/// </summary>
+		internal static IEnumerable<string> DistinctByFileName(IEnumerable<string> paths)
+		{
+			var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+			foreach (var path in paths)
+			{
+				if (string.IsNullOrEmpty(path))
+					continue;
+				if (seen.Add(Path.GetFileName(path)))
+					yield return path;
+			}
 		}
 
 		private string ToNormalizedPath(string path)

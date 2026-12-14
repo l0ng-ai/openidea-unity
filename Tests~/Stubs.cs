@@ -244,7 +244,8 @@ namespace UnityEditor.PackageManager
 			All.Find(p => assetPath.Equals(p.assetPath, StringComparison.OrdinalIgnoreCase)
 				|| assetPath.StartsWith(p.assetPath + "/", StringComparison.OrdinalIgnoreCase));
 
-		public static PackageInfo FindForAssembly(System.Reflection.Assembly assembly) => null;
+		public static PackageInfo ForAssembly { get; set; }
+		public static PackageInfo FindForAssembly(System.Reflection.Assembly assembly) => ForAssembly;
 	}
 }
 
