@@ -316,6 +316,7 @@ namespace UnityEditor.Compilation
 	{
 		public static Assembly[] Editor = Array.Empty<Assembly>();
 		public static Assembly[] Player = Array.Empty<Assembly>();
+		public static Dictionary<string, string> AssemblyDefinitionPaths = new Dictionary<string, string>();
 
 		public static Assembly[] GetAssemblies(AssembliesType assembliesType) =>
 			assembliesType == AssembliesType.Editor ? Editor : Player;
@@ -332,6 +333,9 @@ namespace UnityEditor.Compilation
 
 		public static ResponseFileData ParseResponseFile(string relativePath, string projectDirectory, string[] systemReferenceDirectories) =>
 			new ResponseFileData();
+
+		public static string GetAssemblyDefinitionFilePathFromAssemblyName(string assemblyName) =>
+			AssemblyDefinitionPaths.TryGetValue(assemblyName, out var path) ? path : null;
 
 		public static string[] GetSystemAssemblyDirectories(ApiCompatibilityLevel apiCompatibilityLevel) => Array.Empty<string>();
 	}

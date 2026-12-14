@@ -726,6 +726,7 @@ namespace OpenIdea.Unity.Editor
 				Nullable = GetNullable(responseFileData),
 				AssemblyName = assembly.name,
 				RootNamespace = GetRootNamespace(assembly),
+				NamespaceRootConfigPath = WriteNamespaceRootConfig(assembly),
 				OutputPath = assembly.outputPath,
 				// RSP alterable
 				Defines = assembly.defines.Concat(responseFileData.SelectMany(x => x.Defines)).Distinct().ToArray(),
@@ -807,6 +808,14 @@ namespace OpenIdea.Unity.Editor
 				headerBuilder.Append(@"  </ItemGroup>").Append(k_WindowsNewline);
 			}
 
+			if (!string.IsNullOrEmpty(properties.NamespaceRootConfigPath))
+			{
+				var path = SecurityElement.Escape(properties.NamespaceRootConfigPath);
+				headerBuilder.Append(@"  <ItemGroup>").Append(k_WindowsNewline);
+				headerBuilder.Append(@"    <EditorConfigFiles Include=""").Append(path).Append(@""" Condition=""Exists('").Append(path).Append(@"')"" />").Append(k_WindowsNewline);
+				headerBuilder.Append(@"  </ItemGroup>").Append(k_WindowsNewline);
+			}
+
 			if (properties.AdditionalFilePaths.Any())
 			{
 				headerBuilder.Append(@"  <ItemGroup>").Append(k_WindowsNewline);
@@ -816,6 +825,116 @@ namespace OpenIdea.Unity.Editor
 				}
 				headerBuilder.Append(@"  </ItemGroup>").Append(k_WindowsNewline);
 			}
+		}
+
+		/// <summary>
+		/// Roslyn builds IDE0130's expected namespace from RootNamespace plus the file path relative to
+		/// ProjectDir. Unity lists sources as Assets/... or Packages/..., so point ProjectDir at the
+		/// assembly's own directory through a global analyzer config; the generated config lives under
+		/// Library and is ignored by version control.
+		/// </summary>
+		private string WriteNamespaceRootConfig(Assembly assembly)
+		{
+			var root = NamespaceRootDirectory(assembly);
+			if (string.IsNullOrEmpty(root))
+				return string.Empty;
+
+			var directory = Path.Combine(ProjectDirectory, "Library", "OpenIDEA");
+			var path = Path.Combine(directory, assembly.name + ".editorconfig");
+			var content =
+				"is_global = true\n" +
+				"global_level = 100\n" +
+				"build_property.ProjectDir = " + root.Replace('\\', '/').TrimEnd('/') + "/\n";
+
+			try
+			{
+				Directory.CreateDirectory(directory);
+				WriteIfChanged(path, content);
+				return path.NormalizePathSeparators();
+			}
+			catch (Exception exception)
+			{
+				Debug.LogWarning($"[OpenIDEA] Could not write the namespace root config '{path}': {exception.Message}");
+				return string.Empty;
+			}
+		}
+
+		internal static bool WriteIfChanged(string path, string content)
+		{
+			if (File.Exists(path) && File.ReadAllText(path) == content)
+				return false;
+
+			File.WriteAllText(path, content);
+			return true;
+		}
+
+		internal string NamespaceRootDirectory(Assembly assembly)
+		{
+			var asmdef = AssemblyDefinitionPath(assembly.name);
+			if (!string.IsNullOrEmpty(asmdef))
+			{
+				var full = Path.IsPathRooted(asmdef) ? asmdef : Path.Combine(ProjectDirectory, asmdef);
+				return Path.GetDirectoryName(Path.GetFullPath(full)).NormalizePathSeparators();
+			}
+
+			var sources = assembly.sourceFiles
+				.Where(source => !string.IsNullOrWhiteSpace(source))
+				.Select(source => Path.GetFullPath(Path.Combine(ProjectDirectory, source)))
+				.ToArray();
+			if (sources.Length == 0)
+				return string.Empty;
+
+			var assets = Path.GetFullPath(Path.Combine(ProjectDirectory, "Assets"));
+			if (sources.All(source => IsUnderOrEqual(source, assets)))
+				return assets.NormalizePathSeparators();
+
+			var common = CommonDirectory(sources);
+			return string.IsNullOrEmpty(common) ? string.Empty : common.NormalizePathSeparators();
+		}
+
+		private static string AssemblyDefinitionPath(string assemblyName)
+		{
+			try
+			{
+				return CompilationPipeline.GetAssemblyDefinitionFilePathFromAssemblyName(assemblyName);
+			}
+			catch (Exception exception)
+			{
+				Debug.LogWarning($"[OpenIDEA] Could not locate the assembly definition for '{assemblyName}': {exception.Message}");
+				return null;
+			}
+		}
+
+		private static StringComparison PathComparison =>
+			Path.DirectorySeparatorChar == '\\' ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+
+		private static bool IsUnderOrEqual(string path, string directory)
+		{
+			var trimmed = directory.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+			return path.Equals(trimmed, PathComparison) ||
+				path.StartsWith(trimmed + Path.DirectorySeparatorChar, PathComparison);
+		}
+
+		private static string CommonDirectory(IReadOnlyList<string> paths)
+		{
+			var common = Path.GetDirectoryName(paths[0]);
+			for (var i = 1; i < paths.Count && !string.IsNullOrEmpty(common); i++)
+			{
+				var directory = Path.GetDirectoryName(paths[i]);
+				while (!string.IsNullOrEmpty(common) && !IsUnderOrEqual(directory, common))
+				{
+					var parent = Path.GetDirectoryName(common);
+					if (string.IsNullOrEmpty(parent) || parent.Equals(common, StringComparison.Ordinal))
+					{
+						common = string.Empty;
+						break;
+					}
+
+					common = parent;
+				}
+			}
+
+			return common;
 		}
 
 		internal void GetProjectHeaderVstuFlavoring(ProjectProperties properties, StringBuilder headerBuilder, bool includeProjectTypeGuids = true)

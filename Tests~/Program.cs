@@ -51,6 +51,10 @@ static class Program
 		Run(nameof(UpdatesOnlyTheAffectedProjectWhenAScriptIsAdded), UpdatesOnlyTheAffectedProjectWhenAScriptIsAdded);
 		Run(nameof(ListsUnityAnalyzersAndSourceGenerators), ListsUnityAnalyzersAndSourceGenerators);
 		Run(nameof(ListsTheVsCodeUnityExtensionsAnalyzers), ListsTheVsCodeUnityExtensionsAnalyzers);
+		Run(nameof(WritesNamespaceRootConfigs), WritesNamespaceRootConfigs);
+		Run(nameof(UsesAsmdefDirectoryForNamespaceRoot), UsesAsmdefDirectoryForNamespaceRoot);
+		Run(nameof(UsesCommonSourceDirectoryOutsideAssets), UsesCommonSourceDirectoryOutsideAssets);
+		Run(nameof(DoesNotRewriteAnUnchangedNamespaceRootConfig), DoesNotRewriteAnUnchangedNamespaceRootConfig);
 		Run(nameof(PicksTheNewestVsCodeUnityExtensionByVersion), PicksTheNewestVsCodeUnityExtensionByVersion);
 		Run(nameof(KeepsTheUncPrefixWhenCollapsingSeparators), KeepsTheUncPrefixWhenCollapsingSeparators);
 		Run(nameof(FindsAppImagesInAnyCaseAndSkipsUnreadableFolders), FindsAppImagesInAnyCaseAndSkipsUnreadableFolders);
@@ -222,6 +226,69 @@ static class Program
 		{
 			Directory.Delete(Path.Combine(home, ".vscode"), true);
 		}
+	}
+
+	static string Normalized(params string[] parts) => Path.Combine(parts).NormalizePathSeparators();
+
+	static void WritesNamespaceRootConfigs()
+	{
+		var root = NewProject(new ScriptCompilerOptions());
+		NewGenerator().Sync();
+		var project = File.ReadAllText(Path.Combine(root, "Assembly-CSharp.csproj"));
+		var config = Normalized(root, "Library", "OpenIDEA", "Assembly-CSharp.editorconfig");
+		Check(project.Contains($"<EditorConfigFiles Include=\"{config}\" Condition=\"Exists('{config}')\" />"), "the namespace root config is not listed:\n" + project);
+		var text = File.ReadAllText(config);
+		Check(text.Contains("is_global = true"), "is_global missing:\n" + text);
+		Check(text.Contains("global_level = 100"), "global_level missing:\n" + text);
+		Check(text.Contains("build_property.ProjectDir = " + Normalized(root, "Assets") + "/"), "ProjectDir is not the Assets root:\n" + text);
+	}
+
+	static void UsesAsmdefDirectoryForNamespaceRoot()
+	{
+		var root = NewProject(new ScriptCompilerOptions());
+		var asmdef = Path.Combine(root, "Assets", "Core", "Game.Core.asmdef");
+		Directory.CreateDirectory(Path.GetDirectoryName(asmdef));
+		File.WriteAllText(asmdef, "{}");
+		CompilationPipeline.AssemblyDefinitionPaths["Game.Core"] = asmdef;
+		try
+		{
+			NewGenerator().Sync();
+			var config = Normalized(root, "Library", "OpenIDEA", "Game.Core.editorconfig");
+			var text = File.ReadAllText(config);
+			Check(text.Contains("build_property.ProjectDir = " + Normalized(root, "Assets", "Core") + "/"), "ProjectDir is not the asmdef directory:\n" + text);
+		}
+		finally
+		{
+			CompilationPipeline.AssemblyDefinitionPaths.Clear();
+		}
+	}
+
+	static void UsesCommonSourceDirectoryOutsideAssets()
+	{
+		var root = NewProject(new ScriptCompilerOptions());
+		var generator = (SdkStyleProjectGeneration)NewGenerator();
+		var assembly = new Assembly(
+			"Tools",
+			"Library/ScriptAssemblies/Tools.dll",
+			new[] { "Tools/A.cs", "Tools/Sub/B.cs" },
+			Array.Empty<string>(),
+			Array.Empty<Assembly>(),
+			Array.Empty<string>(),
+			AssemblyFlags.None,
+			new ScriptCompilerOptions(),
+			"");
+		var directory = generator.NamespaceRootDirectory(assembly);
+		Check(directory == Normalized(root, "Tools"), "common source directory is wrong: " + directory);
+	}
+
+	static void DoesNotRewriteAnUnchangedNamespaceRootConfig()
+	{
+		var root = NewProject(new ScriptCompilerOptions());
+		NewGenerator().Sync();
+		var path = Normalized(root, "Library", "OpenIDEA", "Assembly-CSharp.editorconfig");
+		var content = File.ReadAllText(path);
+		Check(!ProjectGeneration.WriteIfChanged(path, content), "rewrote an unchanged config");
+		Check(ProjectGeneration.WriteIfChanged(path, content + "\n"), "did not write changed content");
 	}
 
 	static void PicksTheNewestVsCodeUnityExtensionByVersion()

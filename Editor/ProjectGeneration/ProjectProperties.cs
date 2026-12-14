@@ -17,6 +17,9 @@ namespace OpenIdea.Unity.Editor
 		// Source generators
 		public string[] AdditionalFilePaths { get; set; } = Array.Empty<string>();
 
+		/// <summary>The generated global analyzer config that points ProjectDir at the assembly's namespace root.</summary>
+		public string NamespaceRootConfigPath { get; set; } = string.Empty;
+
 		// RSP alterable
 		public string LangVersion { get; set; } = "latest";
 		public string Nullable { get; set; } = string.Empty;

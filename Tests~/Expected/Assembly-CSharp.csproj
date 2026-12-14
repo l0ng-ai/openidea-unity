@@ -46,6 +46,9 @@
     <Analyzer Include="UnityStubs/Managed/Analyzers/Microsoft.Unity.Analyzers.dll" />
   </ItemGroup>
   <ItemGroup>
+    <EditorConfigFiles Include="Library/OpenIDEA/Assembly-CSharp.editorconfig" Condition="Exists('Library/OpenIDEA/Assembly-CSharp.editorconfig')" />
+  </ItemGroup>
+  <ItemGroup>
     <Compile Include="Assets/Scripts/PlayerController.cs" />
     <Compile Include="Assets/Scripts/Spawner.cs" />
   </ItemGroup>
