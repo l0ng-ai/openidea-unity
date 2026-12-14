@@ -56,6 +56,7 @@ static class Program
 		Run(nameof(FindsAppImagesInAnyCaseAndSkipsUnreadableFolders), FindsAppImagesInAnyCaseAndSkipsUnreadableFolders);
 		Run(nameof(LeavesPackageScriptsOutUnlessTheirKindIsTicked), LeavesPackageScriptsOutUnlessTheirKindIsTicked);
 		Run(nameof(RegistersAndRecognizesInstallations), RegistersAndRecognizesInstallations);
+		Run(nameof(ReadsTheInstallFolderFromAnUninstallEntry), ReadsTheInstallFolderFromAnUninstallEntry);
 		Run(nameof(BuildsTheApplicationArguments), BuildsTheApplicationArguments);
 		Run(nameof(ReadsAndWritesMessages), ReadsAndWritesMessages);
 		Run(nameof(ListensOnLoopbackWhileOpenIdeaIsSelected), ListensOnLoopbackWhileOpenIdeaIsSelected);
@@ -323,6 +324,20 @@ static class Program
 		{
 			generator.AssemblyNameProvider.ToggleProjectGeneration(ProjectGenerationFlag.Registry);
 		}
+	}
+
+	static void ReadsTheInstallFolderFromAnUninstallEntry()
+	{
+		var folder = Path.Combine("Tools", "My IDEs", "OpenIDEA");
+		var exe = Path.Combine(folder, "openidea.exe");
+		var quoted = Discovery.InstalledApp("OpenIDEA", "\"" + folder + "\"");
+		Check(quoted == exe, $"the setup program's quoted folder gave {quoted}");
+		var plain = Discovery.InstalledApp("OpenIDEA", folder + Path.DirectorySeparatorChar);
+		Check(plain == exe, $"the MSI's folder gave {plain}");
+		Check(Discovery.InstalledApp("OpenIDEA Dev", folder) == null, "took another program's entry");
+		Check(Discovery.InstalledApp(null, folder) == null, "took an entry without a name");
+		Check(Discovery.InstalledApp("OpenIDEA", null) == null, "took an entry without a folder");
+		Check(Discovery.InstalledApp("OpenIDEA", "\"\"") == null, "took an empty folder");
 	}
 
 	static void RegistersAndRecognizesInstallations()

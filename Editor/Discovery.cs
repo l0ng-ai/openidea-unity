@@ -5,6 +5,7 @@ using System.IO;
 using System.Linq;
 using System.Runtime.InteropServices;
 using System.Text;
+using Microsoft.Win32;
 using Unity.CodeEditor;
 
 namespace OpenIdea.Unity.Editor
@@ -44,6 +45,9 @@ namespace OpenIdea.Unity.Editor
 				yield return Path.Combine(local, "OpenIDEA", BinaryName + ".exe");
 				yield return Path.Combine(local, "Programs", "OpenIDEA", BinaryName + ".exe");
 				yield return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "OpenIDEA", BinaryName + ".exe");
+				// Installed to a folder the user chose.
+				foreach (var app in Registered())
+					yield return app;
 			}
 			else
 			{
@@ -52,6 +56,51 @@ namespace OpenIdea.Unity.Editor
 					foreach (var image in AppImages(dir))
 						yield return image;
 			}
+		}
+
+		/// <summary>
+		/// The apps in Windows' uninstall entries. The setup program writes to the user's or the machine's hive,
+		/// and the MSI names its key by a GUID, so every entry is read.
+		/// </summary>
+		static List<string> Registered()
+		{
+			var apps = new List<string>();
+#pragma warning disable CA1416 // Only called on Windows.
+			foreach (var hive in new[] { RegistryHive.CurrentUser, RegistryHive.LocalMachine })
+				foreach (var view in new[] { RegistryView.Registry64, RegistryView.Registry32 })
+				{
+					try
+					{
+						using (var root = RegistryKey.OpenBaseKey(hive, view))
+						using (var uninstall = root.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Uninstall"))
+						{
+							foreach (var name in uninstall?.GetSubKeyNames() ?? Array.Empty<string>())
+							{
+								using (var entry = uninstall.OpenSubKey(name))
+								{
+									var app = InstalledApp(entry?.GetValue("DisplayName") as string, entry?.GetValue("InstallLocation") as string);
+									if (app != null)
+										apps.Add(app);
+								}
+							}
+						}
+					}
+					catch (Exception exception) when (exception is IOException || exception is UnauthorizedAccessException
+						|| exception is System.Security.SecurityException)
+					{
+						// An unreadable key must not take the External Script Editor list down with it.
+					}
+				}
+#pragma warning restore CA1416
+			return apps;
+		}
+
+		/// <summary>The app of one uninstall entry, or null when the entry is another program's.</summary>
+		internal static string InstalledApp(string displayName, string installLocation)
+		{
+			// The setup program quotes the folder.
+			var folder = installLocation?.Trim().Trim('"');
+			return displayName == DisplayName && !string.IsNullOrEmpty(folder) ? Path.Combine(folder, BinaryName + ".exe") : null;
 		}
 
 		internal static string[] AppImages(string dir)
