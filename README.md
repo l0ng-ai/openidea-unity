@@ -10,7 +10,7 @@ running Editor.
 In Unity, open **Window › Package Manager**, choose **+ › Install package from git URL…** and enter:
 
 ```
-https://github.com/l0ng-ai/openidea-unity.git#v1.1.1
+https://github.com/l0ng-ai/openidea-unity.git#v1.1.2
 ```
 
 Then pick OpenIDEA under **Preferences › External Tools › External Script Editor**. See
