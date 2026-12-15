@@ -9,6 +9,8 @@ namespace UnityEngine
 	{
 		public static string dataPath = "";
 		public static string unityVersion = "6000.0.62f1";
+		public static readonly List<string> OpenedURLs = new List<string>();
+		public static void OpenURL(string url) => OpenedURLs.Add(url);
 	}
 
 	public static class Debug
@@ -102,6 +104,25 @@ namespace UnityEditor
 	[AttributeUsage(AttributeTargets.Class)]
 	public class InitializeOnLoadAttribute : Attribute { }
 
+	[AttributeUsage(AttributeTargets.Method)]
+	public sealed class MenuItem : Attribute
+	{
+		public string menuItem;
+		public bool validate;
+		public int priority;
+
+		public MenuItem(string itemName) : this(itemName, false) { }
+
+		public MenuItem(string itemName, bool isValidateFunction) : this(itemName, isValidateFunction, 0) { }
+
+		public MenuItem(string itemName, bool isValidateFunction, int priority)
+		{
+			menuItem = itemName;
+			validate = isValidateFunction;
+			this.priority = priority;
+		}
+	}
+
 	public enum BuildTarget
 	{
 		StandaloneOSX = 2,
@@ -165,6 +186,8 @@ namespace UnityEditor
 	public static class EditorUtility
 	{
 		public static bool scriptCompilationFailed { get; set; }
+		public static readonly List<string> OpenedWithDefaultApp = new List<string>();
+		public static void OpenWithDefaultApp(string fileName) => OpenedWithDefaultApp.Add(fileName);
 	}
 
 	public static class EditorApplication
@@ -189,6 +212,14 @@ namespace UnityEditor
 		public static void Reload() => beforeAssemblyReload?.Invoke();
 	}
 
+	public enum MessageType
+	{
+		None = 0,
+		Info = 1,
+		Warning = 2,
+		Error = 3,
+	}
+
 	public static class EditorGUI
 	{
 		public static int indentLevel { get; set; }
@@ -198,6 +229,8 @@ namespace UnityEditor
 	public static class EditorGUILayout
 	{
 		public static void LabelField(string label) { }
+		public static void LabelField(string label, string value) { }
+		public static void HelpBox(string message, MessageType type) { }
 		public static bool Toggle(UnityEngine.GUIContent label, bool value) => value;
 		public static UnityEngine.Rect GetControlRect() => default;
 	}
@@ -238,13 +271,15 @@ namespace UnityEditor.PackageManager
 		public string version { get; set; }
 		public string assetPath { get; set; }
 		public string resolvedPath { get; set; }
+		public string documentationUrl { get; set; }
 		public PackageSource source { get; set; }
 
 		public static PackageInfo FindForAssetPath(string assetPath) =>
 			All.Find(p => assetPath.Equals(p.assetPath, StringComparison.OrdinalIgnoreCase)
 				|| assetPath.StartsWith(p.assetPath + "/", StringComparison.OrdinalIgnoreCase));
 
-		public static PackageInfo FindForAssembly(System.Reflection.Assembly assembly) => null;
+		public static PackageInfo ForAssembly { get; set; }
+		public static PackageInfo FindForAssembly(System.Reflection.Assembly assembly) => ForAssembly;
 	}
 }
 
