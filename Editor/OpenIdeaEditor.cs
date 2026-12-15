@@ -56,9 +56,26 @@ namespace OpenIdea.Unity.Editor
 			GUILayout.Label($"<size=10><color=grey>OpenIDEA Editor v{PackageVersion()} enabled</color></size>", StatusStyle);
 			GUILayout.EndHorizontal();
 
+			var view = OpenIdeaSettingsPage.Capture();
+			EditorGUILayout.LabelField(
+				"Detected installation",
+				string.IsNullOrEmpty(view.InstallationPath) ? "(not detected)" : view.InstallationPath);
+			if (!string.IsNullOrEmpty(view.InstallationWarning))
+				EditorGUILayout.HelpBox(view.InstallationWarning, UnityEditor.MessageType.Warning);
+
 #if UNITY_MSBUILD_ENABLED
-			EditorGUILayout.LabelField("Project generation is handled by Unity's MSBuild pipeline.");
+			EditorGUILayout.HelpBox(OpenIdeaSettingsPage.MsBuildConsumeOnlyMessage, UnityEditor.MessageType.Info);
 #else
+			var fixGeneratedProjects = EditorGUILayout.Toggle(
+				new GUIContent("Fix generated projects", "Rewrite generated .csproj files and inject the selected analyzers. Turn off to leave generated project files untouched."),
+				view.FixGeneratedProjects);
+			if (fixGeneratedProjects != view.FixGeneratedProjects)
+			{
+				OpenIdeaSettings.FixGeneratedProjects = fixGeneratedProjects;
+				if (fixGeneratedProjects)
+					Generator.Sync();
+			}
+
 			EditorGUILayout.LabelField("Generate .csproj files for:");
 			EditorGUI.indentLevel++;
 			SettingsButton(ProjectGenerationFlag.Embedded, "Embedded packages", "");
@@ -70,10 +87,52 @@ namespace OpenIdea.Unity.Editor
 			SettingsButton(ProjectGenerationFlag.Unknown, "Packages from unknown sources", "");
 			SettingsButton(ProjectGenerationFlag.PlayerAssemblies, "Player projects", "For each player project generate an additional csproj with the name 'project-player.csproj'");
 
+			var bundledAnalyzers = EditorGUILayout.Toggle(
+				new GUIContent("Bundle Unity analyzers", "Inject the package's bundled analyzers so Unity messages are not reported unused without VS Code. When off and no Unity analyzer is installed, an IDE0051 fallback is written to .editorconfig."),
+				view.AnalyzerSetEnabled);
+			if (bundledAnalyzers != view.AnalyzerSetEnabled)
+			{
+				OpenIdeaSettings.AnalyzerSetEnabled = bundledAnalyzers;
+				Generator.Sync();
+			}
+
+			var analyzers = view.Analyzers;
+			if (analyzers.Length == 0)
+			{
+				EditorGUILayout.LabelField("No bundled analyzers found.");
+			}
+			else
+			{
+				foreach (var analyzer in analyzers)
+				{
+					var newAnalyzerEnabled = EditorGUILayout.Toggle(
+						new GUIContent("Inject " + analyzer.FileName, analyzer.Path),
+						analyzer.Enabled);
+					if (newAnalyzerEnabled != analyzer.Enabled)
+					{
+						OpenIdeaSettings.SetAnalyzerEnabled(analyzer.FileName, newAnalyzerEnabled);
+						Generator.Sync();
+					}
+				}
+			}
+
 			var rect = EditorGUI.IndentedRect(EditorGUILayout.GetControlRect());
 			rect.width = 252;
 			if (GUI.Button(rect, "Regenerate project files"))
 				Generator.Sync();
+
+			rect = EditorGUI.IndentedRect(EditorGUILayout.GetControlRect());
+			rect.width = 252;
+			if (GUI.Button(rect, "Update .editorconfig"))
+				OpenIdeaSettingsPage.UpdateEditorConfig();
+
+			if (!string.IsNullOrEmpty(OpenIdeaSettingsPage.EditorConfigStatus))
+			{
+				EditorGUILayout.HelpBox(
+					OpenIdeaSettingsPage.EditorConfigStatus,
+					OpenIdeaSettingsPage.EditorConfigStatusWarning ? UnityEditor.MessageType.Warning : UnityEditor.MessageType.Info);
+			}
+
 			EditorGUI.indentLevel--;
 #endif
 		}

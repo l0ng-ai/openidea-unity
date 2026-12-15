@@ -33,10 +33,28 @@ with two messages of its own:
 When the port is not available for 10 seconds, because another program uses it or the system reserved it, the
 package says so once in the Console and keeps trying. Restarting Unity gives it another port.
 
+## Unity analyzers
+
+Generated projects include the `Microsoft.Unity.Analyzers` copy shipped in `Editor/Analyzers~`, so Unity
+message methods and serialized fields are not reported as unused without VS Code. When VS Code's Unity
+extension is installed too, the same analyzer is listed once; the bundled copy wins. Turn **Bundle Unity
+analyzers** off in External Tools to stop injecting the package analyzer set, or untick an individual
+analyzer below it. Any analyzer DLL placed in `Editor/Analyzers~` appears there automatically.
+
+Turn **Fix generated projects** off to stop rewriting generated `.csproj` files and injecting analyzers
+altogether. The External Tools page also shows the detected installation, warns when its binary is missing,
+and explains that Unity's MSBuild pipeline is consume-only. Use **Update .editorconfig** to run the
+`.editorconfig` synchronization explicitly and see its result.
+
+With the bundled copy off and no VS Code extension, the package adds an `IDE0051` fallback section to the
+project-root `.editorconfig`, so Unity message methods are not reported unused there either. It removes the
+section again once a Unity analyzer is active, and it never changes a rule you wrote.
+
 ## License
 
 App-owned code is under the Apache-2.0 license. The project generator and the connection are adapted
-from Unity's Visual Studio Editor package (MIT); see [Third Party Notices](Third%20Party%20Notices.md).
+from Unity's Visual Studio Editor package (MIT), and the bundled analyzer is from Microsoft.Unity.Analyzers
+(MIT); see [Third Party Notices](Third%20Party%20Notices.md).
 
 ## Development
 

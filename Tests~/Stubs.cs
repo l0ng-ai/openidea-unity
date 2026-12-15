@@ -189,6 +189,14 @@ namespace UnityEditor
 		public static void Reload() => beforeAssemblyReload?.Invoke();
 	}
 
+	public enum MessageType
+	{
+		None = 0,
+		Info = 1,
+		Warning = 2,
+		Error = 3,
+	}
+
 	public static class EditorGUI
 	{
 		public static int indentLevel { get; set; }
@@ -198,6 +206,8 @@ namespace UnityEditor
 	public static class EditorGUILayout
 	{
 		public static void LabelField(string label) { }
+		public static void LabelField(string label, string value) { }
+		public static void HelpBox(string message, MessageType type) { }
 		public static bool Toggle(UnityEngine.GUIContent label, bool value) => value;
 		public static UnityEngine.Rect GetControlRect() => default;
 	}
@@ -244,7 +254,8 @@ namespace UnityEditor.PackageManager
 			All.Find(p => assetPath.Equals(p.assetPath, StringComparison.OrdinalIgnoreCase)
 				|| assetPath.StartsWith(p.assetPath + "/", StringComparison.OrdinalIgnoreCase));
 
-		public static PackageInfo FindForAssembly(System.Reflection.Assembly assembly) => null;
+		public static PackageInfo ForAssembly { get; set; }
+		public static PackageInfo FindForAssembly(System.Reflection.Assembly assembly) => ForAssembly;
 	}
 }
 
