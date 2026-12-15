@@ -14,6 +14,11 @@
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="../Editor/**/*.cs" />
+    <Compile Remove="../Editor/Analyzers~/**/*.cs" />
     <Compile Include="*.cs" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="../Editor/Analyzers~/OpenIdea.Analyzers/OpenIdea.Analyzers.csproj" />
+    <PackageReference Include="Microsoft.CodeAnalysis.CSharp.Workspaces" Version="3.8.0" />
   </ItemGroup>
 </Project>
