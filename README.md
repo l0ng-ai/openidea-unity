@@ -17,6 +17,9 @@ Then pick OpenIDEA under **Preferences › External Tools › External Script Ed
 [Unity](https://github.com/l0ng-ai/openidea/blob/main/docs/en/languages/unity.mdx) in the OpenIDEA
 documentation for the rest.
 
+The **OpenIDEA › Unity** menu regenerates project files, runs the `.editorconfig` update explicitly
+and opens the package documentation.
+
 ## Connection to the Editor
 
 While OpenIDEA is the selected External Script Editor, the package listens on UDP port
@@ -33,10 +36,41 @@ with two messages of its own:
 When the port is not available for 10 seconds, because another program uses it or the system reserved it, the
 package says so once in the Console and keeps trying. Restarting Unity gives it another port.
 
+## Unity analyzers
+
+Generated projects include the `Microsoft.Unity.Analyzers` copy shipped in `Editor/Analyzers~`, so Unity
+message methods and serialized fields are not reported as unused without VS Code. When VS Code's Unity
+extension is installed too, the same analyzer is listed once; the bundled copy wins. Turn **Bundle Unity
+analyzers** off in External Tools to stop injecting the package analyzer set, or untick an individual
+analyzer below it. Any analyzer DLL placed in `Editor/Analyzers~` appears there automatically.
+
+Turn **Fix generated projects** off to stop rewriting generated `.csproj` files and injecting analyzers
+altogether. The External Tools page also shows the detected installation, warns when its binary is missing,
+and explains that Unity's MSBuild pipeline is consume-only. The package detects that experimental pipeline
+at runtime from `ProjectSettings/EditorSettings.asset`, with `Main.EntryPoint.csproj` and `Library/MSBuild`
+as fallbacks: in that mode it generates nothing and removes only its own stale generated projects and
+solutions, never user files or Unity's generated projects. Use **Update .editorconfig** to run the
+`.editorconfig` synchronization explicitly and see its result.
+
+With the bundled copy off and no VS Code extension, the package adds an `IDE0051` fallback section to the
+project-root `.editorconfig`, so Unity message methods are not reported unused there either. It removes the
+section again once a Unity analyzer is active, and it never changes a rule you wrote.
+
+## Namespace refactorings
+
+The package also ships an `OpenIdea.Analyzers` refactoring provider next to the bundled Unity analyzer in
+`Editor/Analyzers~`, so it is discovered and controlled by the same analyzer-set, per-analyzer and
+**Fix generated projects** toggles. It derives a script's namespace from the nearest `.asmdef`: the asmdef's
+`rootNamespace` followed by the folders below the asmdef directory. Package sources under `Packages/...`
+therefore get their real namespace instead of the repository folder path. The provider offers **Add
+namespace '…' (asmdef)** when a file has no namespace and **Change namespace to '…' (asmdef)** when its
+namespace differs, and offers nothing when it already matches.
+
 ## License
 
 App-owned code is under the Apache-2.0 license. The project generator and the connection are adapted
-from Unity's Visual Studio Editor package (MIT); see [Third Party Notices](Third%20Party%20Notices.md).
+from Unity's Visual Studio Editor package (MIT), and the bundled analyzer is from Microsoft.Unity.Analyzers
+(MIT); see [Third Party Notices](Third%20Party%20Notices.md).
 
 ## Development
 

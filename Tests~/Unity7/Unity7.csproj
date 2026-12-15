@@ -13,6 +13,7 @@
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="../../Editor/**/*.cs" />
+    <Compile Remove="../../Editor/Analyzers~/**/*.cs" />
     <Compile Include="../Stubs.cs" />
   </ItemGroup>
 </Project>
