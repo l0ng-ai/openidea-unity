@@ -91,6 +91,16 @@ namespace OpenIdea.Unity.Editor
 		/// </param>
 		public bool SyncIfNeeded(IEnumerable<string> affectedFiles, IEnumerable<string> reimportedFiles)
 		{
+			MsBuildPipeline.Invalidate();
+			if (MsBuildPipeline.Strategy == ProjectGenerationStrategy.ConsumeOnly)
+			{
+				MsBuildPipeline.CleanupStaleGeneratedProjects(ProjectDirectory);
+				return false;
+			}
+
+			if (!OpenIdeaSettings.FixGeneratedProjects)
+				return false;
+
 			using (solutionSyncMarker.Auto())
 			{
 				SetupProjectSupportedExtensions();
@@ -149,18 +159,30 @@ namespace OpenIdea.Unity.Editor
 
 		public void Sync()
 		{
+			MsBuildPipeline.Invalidate();
+			if (MsBuildPipeline.Strategy == ProjectGenerationStrategy.ConsumeOnly)
+			{
+				MsBuildPipeline.CleanupStaleGeneratedProjects(ProjectDirectory);
+				return;
+			}
+
 			SetupProjectSupportedExtensions();
 
 			(m_AssemblyNameProvider as AssemblyNameProvider)?.ResetPackageInfoCache();
 
-			var externalCodeAlreadyGeneratedProjects = OnPreGeneratingCSProjectFiles();
-
-			if (!externalCodeAlreadyGeneratedProjects)
+			if (OpenIdeaSettings.FixGeneratedProjects)
 			{
-				GenerateAndWriteSolutionAndProjects();
+				var externalCodeAlreadyGeneratedProjects = OnPreGeneratingCSProjectFiles();
+
+				if (!externalCodeAlreadyGeneratedProjects)
+				{
+					GenerateAndWriteSolutionAndProjects();
+				}
+
+				OnGeneratedCSProjectFiles();
 			}
 
-			OnGeneratedCSProjectFiles();
+			OpenIdeaEditorConfig.Sync(ProjectDirectory, OpenIdeaAnalyzers.SuppressUnusedMembers());
 		}
 
 		public bool HasSolutionBeenGenerated()
@@ -580,7 +602,17 @@ namespace OpenIdea.Unity.Editor
 
 		internal string GetNullable(ResponseFileData[] responseFileData)
 		{
-			return GetOtherArguments(responseFileData, "nullable").FirstOrDefault() ?? string.Empty;
+			foreach (var (key, value) in CompilerArguments(responseFileData))
+			{
+				if (key.Equals("nullable", StringComparison.OrdinalIgnoreCase))
+					return string.IsNullOrEmpty(value) ? "enable" : value;
+				if (key.Equals("nullable+", StringComparison.OrdinalIgnoreCase))
+					return "enable";
+				if (key.Equals("nullable-", StringComparison.OrdinalIgnoreCase))
+					return "disable";
+			}
+
+			return string.Empty;
 		}
 
 		internal string GetLangVersion(Assembly assembly, ResponseFileData[] responseFileData)
@@ -623,10 +655,104 @@ namespace OpenIdea.Unity.Editor
 			}
 		}
 
+		private static IEnumerable<(string Key, string Value)> CompilerArguments(ResponseFileData[] responseFileData)
+		{
+			foreach (var argument in responseFileData.SelectMany(x => x.OtherArguments))
+			{
+				if (string.IsNullOrEmpty(argument))
+					continue;
+
+				var trimmed = argument.Trim();
+				if (!trimmed.StartsWith("/") && !trimmed.StartsWith("-"))
+					continue;
+
+				var index = trimmed.IndexOf(':');
+				var key = (index < 0 ? trimmed : trimmed.Substring(0, index)).Substring(1);
+				var value = index < 0 ? string.Empty : trimmed.Substring(index + 1).Trim();
+				yield return (key, value);
+			}
+		}
+
+		private static IEnumerable<string> SplitCodes(string value)
+			=> value
+				.Split(new[] { ';', ',' }, StringSplitOptions.RemoveEmptyEntries)
+				.Select(code => code.Trim())
+				.Where(code => code.Length > 0);
+
+		internal static string[] GetNoWarn(ResponseFileData[] responseFileData)
+		{
+			var codes = new List<string>();
+			foreach (var (key, value) in CompilerArguments(responseFileData))
+			{
+				if (key.Equals("nowarn", StringComparison.OrdinalIgnoreCase))
+					codes.AddRange(SplitCodes(value));
+			}
+
+			return codes.Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+		}
+
+		internal static string GetWarningLevel(ResponseFileData[] responseFileData)
+		{
+			var level = string.Empty;
+			foreach (var (key, value) in CompilerArguments(responseFileData))
+			{
+				if (key.Equals("nowarn", StringComparison.OrdinalIgnoreCase) && string.IsNullOrEmpty(value))
+				{
+					level = "0";
+					continue;
+				}
+
+				if (!key.Equals("warn", StringComparison.OrdinalIgnoreCase) || string.IsNullOrEmpty(value))
+					continue;
+
+				if (int.TryParse(value, out var parsed) && parsed >= 0 && parsed <= 4)
+					level = value;
+			}
+
+			return level;
+		}
+
+		internal static string GetWarningsAsErrors(ResponseFileData[] responseFileData)
+		{
+			var spec = string.Empty;
+			foreach (var (key, value) in CompilerArguments(responseFileData))
+			{
+				if (!key.StartsWith("warnaserror", StringComparison.OrdinalIgnoreCase))
+					continue;
+
+				var suffix = key.Substring("warnaserror".Length);
+				if (suffix == "-")
+				{
+					if (string.IsNullOrEmpty(value))
+						spec = "false";
+				}
+				else if (!string.IsNullOrEmpty(value))
+					spec = string.Join(";", SplitCodes(value));
+				else
+					spec = "true";
+			}
+
+			return spec;
+		}
+
+		internal static string GetWarningsNotAsErrors(ResponseFileData[] responseFileData)
+		{
+			var codes = new List<string>();
+			foreach (var (key, value) in CompilerArguments(responseFileData))
+			{
+				if (key.Equals("warnaserror-", StringComparison.OrdinalIgnoreCase) && !string.IsNullOrEmpty(value))
+					codes.AddRange(SplitCodes(value));
+			}
+
+			return string.Join(";", codes.Distinct(StringComparer.OrdinalIgnoreCase));
+		}
+
 		private void SetAnalyzerAndSourceGeneratorProperties(Assembly assembly, ResponseFileData[] responseFileData, ProjectProperties properties)
 		{
-			// Microsoft.Unity.Analyzers from the VS Code Unity extension, as the Visual Studio Editor package lists it.
-			var analyzers = new List<string>(VsCodeUnityAnalyzers());
+			// Package analyzers selected in External Tools, then the one from the VS Code Unity extension.
+			var analyzers = new List<string>();
+			analyzers.AddRange(OpenIdeaAnalyzers.InjectedAnalyzerPaths());
+			analyzers.AddRange(VsCodeUnityAnalyzers());
 			var additionalFilePaths = new List<string>();
 			var rulesetPath = string.Empty;
 			var analyzerConfigPath = string.Empty;
@@ -655,7 +781,7 @@ namespace OpenIdea.Unity.Editor
 			additionalFilePaths.AddRange(GetOtherArguments(responseFileData, "additionalfile"));
 
 			properties.RulesetPath = ToNormalizedPath(rulesetPath);
-			properties.Analyzers = ToNormalizedPaths(analyzers);
+			properties.Analyzers = ToNormalizedPaths(DistinctByFileName(analyzers));
 			properties.AnalyzerConfigPath = ToNormalizedPath(analyzerConfigPath);
 			properties.AdditionalFilePaths = ToNormalizedPaths(additionalFilePaths);
 		}
@@ -695,6 +821,22 @@ namespace OpenIdea.Unity.Editor
 				: Array.Empty<string>();
 		}
 
+		/// <summary>
+		/// Roslyn rejects the same analyzer twice, and two sources can vendor it under different roots.
+		/// Identity is the file name, so the first path wins and the duplicate is dropped.
+		/// </summary>
+		internal static IEnumerable<string> DistinctByFileName(IEnumerable<string> paths)
+		{
+			var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+			foreach (var path in paths)
+			{
+				if (string.IsNullOrEmpty(path))
+					continue;
+				if (seen.Add(Path.GetFileName(path)))
+					yield return path;
+			}
+		}
+
 		private string ToNormalizedPath(string path)
 		{
 			return path
@@ -730,6 +872,10 @@ namespace OpenIdea.Unity.Editor
 				// RSP alterable
 				Defines = assembly.defines.Concat(responseFileData.SelectMany(x => x.Defines)).Distinct().ToArray(),
 				Unsafe = assembly.compilerOptions.AllowUnsafeCode | responseFileData.Any(x => x.Unsafe),
+				NoWarn = GetNoWarn(responseFileData),
+				WarningLevel = GetWarningLevel(responseFileData),
+				WarningsAsErrors = GetWarningsAsErrors(responseFileData),
+				WarningsNotAsErrors = GetWarningsNotAsErrors(responseFileData),
 				// VSTU Flavoring
 				FlavoringProjectType = projectType + ":" + (int)projectType,
 				FlavoringBuildTarget = EditorUserBuildSettings.activeBuildTarget + ":" + (int)EditorUserBuildSettings.activeBuildTarget,
@@ -772,12 +918,22 @@ namespace OpenIdea.Unity.Editor
 
 		internal void GetProjectHeaderProperties(ProjectProperties properties, StringBuilder headerBuilder)
 		{
-			const string NoWarn = "0169;USG0001";
+			var noWarn = new[] { "0169", "USG0001" }
+				.Concat(properties.NoWarn ?? Array.Empty<string>())
+				.Distinct(StringComparer.OrdinalIgnoreCase);
 
 			headerBuilder.Append(@"  <PropertyGroup>").Append(k_WindowsNewline);
-			headerBuilder.Append(@"    <NoWarn>").Append(NoWarn).Append("</NoWarn>").Append(k_WindowsNewline);
+			headerBuilder.Append(@"    <NoWarn>").Append(string.Join(";", noWarn)).Append("</NoWarn>").Append(k_WindowsNewline);
 			headerBuilder.Append(@"    <DefineConstants>").Append(string.Join(";", properties.Defines)).Append(@"</DefineConstants>").Append(k_WindowsNewline);
 			headerBuilder.Append(@"    <AllowUnsafeBlocks>").Append(properties.Unsafe).Append(@"</AllowUnsafeBlocks>").Append(k_WindowsNewline);
+			if (!string.IsNullOrEmpty(properties.WarningLevel))
+				headerBuilder.Append(@"    <WarningLevel>").Append(properties.WarningLevel).Append("</WarningLevel>").Append(k_WindowsNewline);
+			if (properties.WarningsAsErrors == "true" || properties.WarningsAsErrors == "false")
+				headerBuilder.Append(@"    <TreatWarningsAsErrors>").Append(properties.WarningsAsErrors).Append("</TreatWarningsAsErrors>").Append(k_WindowsNewline);
+			else if (!string.IsNullOrEmpty(properties.WarningsAsErrors))
+				headerBuilder.Append(@"    <WarningsAsErrors>").Append(properties.WarningsAsErrors).Append("</WarningsAsErrors>").Append(k_WindowsNewline);
+			if (!string.IsNullOrEmpty(properties.WarningsNotAsErrors))
+				headerBuilder.Append(@"    <WarningsNotAsErrors>").Append(properties.WarningsNotAsErrors).Append("</WarningsNotAsErrors>").Append(k_WindowsNewline);
 			headerBuilder.Append(@"  </PropertyGroup>").Append(k_WindowsNewline);
 		}
 

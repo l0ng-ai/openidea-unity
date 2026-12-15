@@ -54,8 +54,8 @@ namespace OpenIdea.Unity.Editor
 			if (Version.TryParse(languageVersion, out var result))
 				return result;
 
-			// if parsing fails, we know at least we have support for 8.0
-			return new Version(8, 0);
+			// if parsing fails, we know at least we have support for 9.0
+			return new Version(9, 0);
 		}
 #endif
 	}
