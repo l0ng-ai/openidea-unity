@@ -15,6 +15,8 @@ using UnityEditor.Compilation;
 using UnityEditor.PackageManager;
 using UnityEngine;
 using Assembly = UnityEditor.Compilation.Assembly;
+using BindingFlags = System.Reflection.BindingFlags;
+using MessageType = OpenIdea.Unity.Editor.MessageType;
 
 static class Program
 {
@@ -51,6 +53,24 @@ static class Program
 		Run(nameof(UpdatesOnlyTheAffectedProjectWhenAScriptIsAdded), UpdatesOnlyTheAffectedProjectWhenAScriptIsAdded);
 		Run(nameof(ListsUnityAnalyzersAndSourceGenerators), ListsUnityAnalyzersAndSourceGenerators);
 		Run(nameof(ListsTheVsCodeUnityExtensionsAnalyzers), ListsTheVsCodeUnityExtensionsAnalyzers);
+		Run(nameof(BundlesTheUnityAnalyzers), BundlesTheUnityAnalyzers);
+		Run(nameof(DeduplicatesTheBundledAnalyzerWithVsCode), DeduplicatesTheBundledAnalyzerWithVsCode);
+		Run(nameof(BundledAnalyzersCanBeDisabled), BundledAnalyzersCanBeDisabled);
+		Run(nameof(WritesTheEditorConfigFallbackWithoutAUnityAnalyzer), WritesTheEditorConfigFallbackWithoutAUnityAnalyzer);
+		Run(nameof(RemovesTheEditorConfigFallbackWhenTheBundledAnalyzerIsActive), RemovesTheEditorConfigFallbackWhenTheBundledAnalyzerIsActive);
+		Run(nameof(LeavesAUserConfiguredEditorConfigRuleAlone), LeavesAUserConfiguredEditorConfigRuleAlone);
+		Run(nameof(KeepsEditorConfigLineEndings), KeepsEditorConfigLineEndings);
+		Run(nameof(PersistsSettingsAndDescribesTheSettingsPage), PersistsSettingsAndDescribesTheSettingsPage);
+		Run(nameof(DisablesGeneratedProjectRewritesAndAnalyzerInjection), DisablesGeneratedProjectRewritesAndAnalyzerInjection);
+		Run(nameof(DiscoversAndInjectsSelectedPackageAnalyzers), DiscoversAndInjectsSelectedPackageAnalyzers);
+		Run(nameof(UpdatesEditorConfigFromTheSettingsPage), UpdatesEditorConfigFromTheSettingsPage);
+		Run(nameof(RegistersOpenIdeaMenuEntriesAndValidation), RegistersOpenIdeaMenuEntriesAndValidation);
+		Run(nameof(MenuRegeneratesProjectFilesAndUpdatesEditorConfig), MenuRegeneratesProjectFilesAndUpdatesEditorConfig);
+		Run(nameof(MenuOpensPackageDocumentation), MenuOpensPackageDocumentation);
+		Run(nameof(ShowsInstallationAndMsBuildMessages), ShowsInstallationAndMsBuildMessages);
+		Run(nameof(DetectsMsBuildPipelineAndItsFallbacks), DetectsMsBuildPipelineAndItsFallbacks);
+		Run(nameof(CleansOnlyStaleGeneratedFilesSafely), CleansOnlyStaleGeneratedFilesSafely);
+		Run(nameof(RuntimeMsBuildModeIsConsumeOnlyAndCleansStaleProjects), RuntimeMsBuildModeIsConsumeOnlyAndCleansStaleProjects);
 		Run(nameof(PicksTheNewestVsCodeUnityExtensionByVersion), PicksTheNewestVsCodeUnityExtensionByVersion);
 		Run(nameof(KeepsTheUncPrefixWhenCollapsingSeparators), KeepsTheUncPrefixWhenCollapsingSeparators);
 		Run(nameof(FindsAppImagesInAnyCaseAndSkipsUnreadableFolders), FindsAppImagesInAnyCaseAndSkipsUnreadableFolders);
@@ -221,6 +241,743 @@ static class Program
 		finally
 		{
 			Directory.Delete(Path.Combine(home, ".vscode"), true);
+		}
+	}
+
+	/// <summary>A package installation with the bundled analyzer next to the Editor sources.</summary>
+	static string NewPackageWithBundledAnalyzer()
+	{
+		var root = NewScratchFolder();
+		var analyzers = Directory.CreateDirectory(Path.Combine(root, "Editor", "Analyzers~")).FullName;
+		File.WriteAllText(Path.Combine(analyzers, OpenIdeaAnalyzers.FileName), "");
+		PackageInfo.ForAssembly = new PackageInfo { resolvedPath = root };
+		return root;
+	}
+
+	static void BundlesTheUnityAnalyzers()
+	{
+		var package = NewPackageWithBundledAnalyzer();
+		try
+		{
+			OpenIdeaAnalyzers.Enabled = true;
+			var root = NewProject(new ScriptCompilerOptions());
+			NewGenerator().Sync();
+			var project = File.ReadAllText(Path.Combine(root, "Assembly-CSharp.csproj"));
+			var bundled = Path.Combine(package, "Editor", "Analyzers~", OpenIdeaAnalyzers.FileName).NormalizePathSeparators();
+			Check(project.Contains($"<Analyzer Include=\"{bundled}\" />"), "the bundled analyzer is not listed:\n" + project);
+		}
+		finally
+		{
+			PackageInfo.ForAssembly = null;
+			OpenIdeaAnalyzers.Enabled = true;
+		}
+	}
+
+	static void DeduplicatesTheBundledAnalyzerWithVsCode()
+	{
+		var package = NewPackageWithBundledAnalyzer();
+		var home = Environment.GetEnvironmentVariable("HOME");
+		try
+		{
+			OpenIdeaAnalyzers.Enabled = true;
+			var analyzers = Directory.CreateDirectory(Path.Combine(home, ".vscode", "extensions", "visualstudiotoolsforunity.vstuc-1.2.1", "Analyzers")).FullName;
+			File.WriteAllText(Path.Combine(analyzers, OpenIdeaAnalyzers.FileName), "");
+			var root = NewProject(new ScriptCompilerOptions());
+			NewGenerator().Sync();
+			var project = File.ReadAllText(Path.Combine(root, "Assembly-CSharp.csproj"));
+			var listed = project.Split('\n')
+				.Where(line => line.Contains("<Analyzer Include=") && line.Contains(OpenIdeaAnalyzers.FileName))
+				.ToArray();
+			Check(listed.Length == 1, $"listed {OpenIdeaAnalyzers.FileName} {listed.Length} times:\n" + project);
+			var bundled = Path.Combine(package, "Editor", "Analyzers~", OpenIdeaAnalyzers.FileName).NormalizePathSeparators();
+			Check(listed[0].Contains(bundled), "the VS Code copy won over the bundled one");
+		}
+		finally
+		{
+			PackageInfo.ForAssembly = null;
+			OpenIdeaAnalyzers.Enabled = true;
+			Directory.Delete(Path.Combine(home, ".vscode"), true);
+		}
+	}
+
+	static void BundledAnalyzersCanBeDisabled()
+	{
+		var package = NewPackageWithBundledAnalyzer();
+		try
+		{
+			OpenIdeaAnalyzers.Enabled = false;
+			var root = NewProject(new ScriptCompilerOptions());
+			NewGenerator().Sync();
+			var project = File.ReadAllText(Path.Combine(root, "Assembly-CSharp.csproj"));
+			var bundled = Path.Combine(package, "Editor", "Analyzers~", OpenIdeaAnalyzers.FileName).NormalizePathSeparators();
+			Check(!project.Contains(bundled), "listed the bundled analyzer while disabled:\n" + project);
+		}
+		finally
+		{
+			PackageInfo.ForAssembly = null;
+			OpenIdeaAnalyzers.Enabled = true;
+		}
+	}
+
+	/// <summary>Without the package and without VS Code, the editorconfig fallback is the only suppression.</summary>
+	static void WritesTheEditorConfigFallbackWithoutAUnityAnalyzer()
+	{
+		PackageInfo.ForAssembly = null;
+		OpenIdeaAnalyzers.Enabled = false;
+		try
+		{
+			var root = NewProject(new ScriptCompilerOptions());
+			NewGenerator().Sync();
+			var path = Path.Combine(root, ".editorconfig");
+			Check(File.Exists(path), "no .editorconfig was written");
+			var text = File.ReadAllText(path);
+			Check(text.Contains("[*.cs]"), "the fallback section is missing:\n" + text);
+			Check(text.Contains("dotnet_diagnostic.IDE0051.severity = none"), "the IDE0051 rule is missing:\n" + text);
+		}
+		finally
+		{
+			OpenIdeaAnalyzers.Enabled = true;
+		}
+	}
+
+	static void RemovesTheEditorConfigFallbackWhenTheBundledAnalyzerIsActive()
+	{
+		var package = NewPackageWithBundledAnalyzer();
+		try
+		{
+			const string existing = "root = true\n";
+			var root = NewProject(new ScriptCompilerOptions());
+			var path = Path.Combine(root, ".editorconfig");
+			File.WriteAllText(path, existing);
+
+			OpenIdeaAnalyzers.Enabled = false;
+			NewGenerator().Sync();
+			Check(File.ReadAllText(path).Contains("dotnet_diagnostic.IDE0051.severity = none"), "the fallback was not written first");
+
+			OpenIdeaAnalyzers.Enabled = true;
+			NewGenerator().Sync();
+			Check(File.ReadAllText(path) == existing, "the fallback was not removed:\n" + File.ReadAllText(path));
+		}
+		finally
+		{
+			PackageInfo.ForAssembly = null;
+			OpenIdeaAnalyzers.Enabled = true;
+		}
+	}
+
+	static void LeavesAUserConfiguredEditorConfigRuleAlone()
+	{
+		PackageInfo.ForAssembly = null;
+		OpenIdeaAnalyzers.Enabled = false;
+		try
+		{
+			const string existing = "[*.cs]\ndotnet_diagnostic.IDE0051.severity = warning\n";
+			var root = NewProject(new ScriptCompilerOptions());
+			var path = Path.Combine(root, ".editorconfig");
+			File.WriteAllText(path, existing);
+			NewGenerator().Sync();
+			Check(File.ReadAllText(path) == existing, "a user rule was changed:\n" + File.ReadAllText(path));
+		}
+		finally
+		{
+			OpenIdeaAnalyzers.Enabled = true;
+		}
+	}
+
+	static void KeepsEditorConfigLineEndings()
+	{
+		PackageInfo.ForAssembly = null;
+		OpenIdeaAnalyzers.Enabled = false;
+		try
+		{
+			var root = NewProject(new ScriptCompilerOptions());
+			var path = Path.Combine(root, ".editorconfig");
+			File.WriteAllText(path, "root = true\r\n");
+			NewGenerator().Sync();
+			var text = File.ReadAllText(path);
+			Check(text.Contains("\r\n[*.cs]\r\n"), "the fallback is not CRLF:\n" + text);
+		}
+		finally
+		{
+			OpenIdeaAnalyzers.Enabled = true;
+		}
+	}
+
+	static void PersistsSettingsAndDescribesTheSettingsPage()
+	{
+		var package = NewPackageWithBundledAnalyzer();
+		const string extraAnalyzer = "OpenIdea.Analyzers.dll";
+		File.WriteAllText(Path.Combine(package, "Editor", "Analyzers~", extraAnalyzer), "");
+		var install = Path.Combine(NewScratchFolder(), "OpenIDEA.app");
+		var binary = Path.Combine(install, "Contents", "MacOS", "openidea");
+		Directory.CreateDirectory(Path.GetDirectoryName(binary));
+		File.WriteAllText(binary, "");
+		try
+		{
+			OpenIdeaSettings.FixGeneratedProjects = true;
+			OpenIdeaAnalyzers.Enabled = true;
+			OpenIdeaSettings.SetAnalyzerEnabled(OpenIdeaAnalyzers.FileName, true);
+			OpenIdeaSettings.SetAnalyzerEnabled(extraAnalyzer, false);
+			Check(EditorPrefs.GetInt(OpenIdeaSettings.AnalyzerEnabledPrefKey(extraAnalyzer), 1) == 0,
+				"the per-analyzer checkbox was not persisted");
+
+			var view = OpenIdeaSettingsPage.Capture("", install, false);
+			Check(view.FixGeneratedProjects && view.AnalyzerSetEnabled, "enabled toggles were not read back");
+			var extra = view.Analyzers.SingleOrDefault(a => a.FileName == extraAnalyzer);
+			var microsoft = view.Analyzers.SingleOrDefault(a => a.FileName == OpenIdeaAnalyzers.FileName);
+			Check(extra != null && microsoft != null, "not all package analyzers were discovered: " + string.Join(", ", view.Analyzers.Select(a => a.FileName)));
+			Check(!extra.Enabled && !extra.Injected, "the unchecked analyzer is still injected");
+			Check(microsoft.Enabled && microsoft.Injected, "the checked analyzer is not injected");
+			Check(view.InstallationPath == install && string.IsNullOrEmpty(view.InstallationWarning), "the detected installation was not shown");
+			Check(!view.MsBuildConsumeOnly && string.IsNullOrEmpty(view.MsBuildExplanation), "the MSBuild explanation was shown outside MSBuild mode");
+
+			OpenIdeaSettings.SetAnalyzerEnabled(extraAnalyzer, true);
+			OpenIdeaSettings.FixGeneratedProjects = false;
+			Check(EditorPrefs.GetInt(OpenIdeaSettings.FixGeneratedProjectsPrefKey, 1) == 0, "the fix toggle was not persisted");
+			var disabled = OpenIdeaSettingsPage.Capture("", install, false);
+			Check(!disabled.FixGeneratedProjects, "the persisted fix toggle was not read back");
+			Check(disabled.Analyzers.All(a => !a.Injected), "analyzers are injected while project fixes are off");
+		}
+		finally
+		{
+			PackageInfo.ForAssembly = null;
+			OpenIdeaSettings.FixGeneratedProjects = true;
+			OpenIdeaAnalyzers.Enabled = true;
+			OpenIdeaSettings.SetAnalyzerEnabled(OpenIdeaAnalyzers.FileName, true);
+			OpenIdeaSettings.SetAnalyzerEnabled(extraAnalyzer, true);
+		}
+	}
+
+	static void DisablesGeneratedProjectRewritesAndAnalyzerInjection()
+	{
+		var package = NewPackageWithBundledAnalyzer();
+		try
+		{
+			OpenIdeaSettings.FixGeneratedProjects = false;
+			OpenIdeaAnalyzers.Enabled = true;
+			var root = NewProject(new ScriptCompilerOptions());
+			var existing = Path.Combine(root, "Assembly-CSharp.csproj");
+			const string sentinel = "existing csproj untouched";
+			File.WriteAllText(existing, sentinel);
+			var generator = NewGenerator();
+			generator.Sync();
+
+			Check(File.ReadAllText(existing) == sentinel, "rewrote a generated .csproj while project fixes are off");
+			Check(!File.Exists(Path.Combine(root, "unity-app.slnx")), "generated a solution while project fixes are off");
+			Check(!File.Exists(Path.Combine(root, "Game.Core.csproj")), "generated a new .csproj while project fixes are off");
+			Check(!generator.SyncIfNeeded(new[] { "Assets/Scripts/Enemy.cs" }, new string[0]), "synced project files while project fixes are off");
+			Check(File.ReadAllText(existing) == sentinel, "SyncIfNeeded rewrote the generated .csproj");
+
+			var editorConfig = Path.Combine(root, ".editorconfig");
+			Check(File.Exists(editorConfig), "the .editorconfig fallback was not written");
+			Check(File.ReadAllText(editorConfig).Contains("dotnet_diagnostic.IDE0051.severity = none"), "the .editorconfig fallback is missing");
+
+			OpenIdeaSettings.FixGeneratedProjects = true;
+			generator.Sync();
+			var generated = File.ReadAllText(existing);
+			var bundled = Path.Combine(package, "Editor", "Analyzers~", OpenIdeaAnalyzers.FileName).NormalizePathSeparators();
+			Check(generated.Contains($"<Analyzer Include=\"{bundled}\" />"), "the bundled analyzer was not injected after fixes were re-enabled:\n" + generated);
+		}
+		finally
+		{
+			PackageInfo.ForAssembly = null;
+			OpenIdeaSettings.FixGeneratedProjects = true;
+			OpenIdeaAnalyzers.Enabled = true;
+		}
+	}
+
+	static void DiscoversAndInjectsSelectedPackageAnalyzers()
+	{
+		var package = NewPackageWithBundledAnalyzer();
+		const string extraAnalyzer = "OpenIdea.Analyzers.dll";
+		File.WriteAllText(Path.Combine(package, "Editor", "Analyzers~", extraAnalyzer), "");
+		try
+		{
+			OpenIdeaSettings.FixGeneratedProjects = true;
+			OpenIdeaAnalyzers.Enabled = true;
+			OpenIdeaSettings.SetAnalyzerEnabled(OpenIdeaAnalyzers.FileName, true);
+			OpenIdeaSettings.SetAnalyzerEnabled(extraAnalyzer, true);
+			var root = NewProject(new ScriptCompilerOptions());
+			var generator = NewGenerator();
+			generator.Sync();
+			var projectPath = Path.Combine(root, "Assembly-CSharp.csproj");
+			var microsoft = Path.Combine(package, "Editor", "Analyzers~", OpenIdeaAnalyzers.FileName).NormalizePathSeparators();
+			var openidea = Path.Combine(package, "Editor", "Analyzers~", extraAnalyzer).NormalizePathSeparators();
+
+			var project = File.ReadAllText(projectPath);
+			Check(project.Contains($"<Analyzer Include=\"{microsoft}\" />"), "the bundled analyzer is not listed:\n" + project);
+			Check(project.Contains($"<Analyzer Include=\"{openidea}\" />"), "a newly added package analyzer is not discovered and injected:\n" + project);
+
+			OpenIdeaSettings.SetAnalyzerEnabled(extraAnalyzer, false);
+			generator.Sync();
+			project = File.ReadAllText(projectPath);
+			Check(project.Contains(microsoft) && !project.Contains(openidea), "per-analyzer injection checkbox was not applied:\n" + project);
+
+			OpenIdeaSettings.SetAnalyzerEnabled(OpenIdeaAnalyzers.FileName, false);
+			OpenIdeaSettings.SetAnalyzerEnabled(extraAnalyzer, true);
+			generator.Sync();
+			project = File.ReadAllText(projectPath);
+			Check(project.Contains(openidea) && !project.Contains(microsoft), "per-analyzer injection for the Unity analyzer was not applied:\n" + project);
+			var editorConfig = Path.Combine(root, ".editorconfig");
+			Check(File.Exists(editorConfig) && File.ReadAllText(editorConfig).Contains("dotnet_diagnostic.IDE0051.severity = none"),
+				"the .editorconfig fallback was not synchronized when only non-Unity analyzers are injected");
+
+			OpenIdeaAnalyzers.Enabled = false;
+			generator.Sync();
+			project = File.ReadAllText(projectPath);
+			Check(!project.Contains(openidea) && !project.Contains(microsoft), "the analyzer-set toggle did not disable package analyzer injection:\n" + project);
+		}
+		finally
+		{
+			PackageInfo.ForAssembly = null;
+			OpenIdeaSettings.FixGeneratedProjects = true;
+			OpenIdeaAnalyzers.Enabled = true;
+			OpenIdeaSettings.SetAnalyzerEnabled(OpenIdeaAnalyzers.FileName, true);
+			OpenIdeaSettings.SetAnalyzerEnabled(extraAnalyzer, true);
+		}
+	}
+
+	static void UpdatesEditorConfigFromTheSettingsPage()
+	{
+		var package = NewPackageWithBundledAnalyzer();
+		try
+		{
+			OpenIdeaSettings.FixGeneratedProjects = true;
+			OpenIdeaAnalyzers.Enabled = false;
+			var root = NewProject(new ScriptCompilerOptions());
+			var path = Path.Combine(root, ".editorconfig");
+			const string existing = "root = true\n";
+			File.WriteAllText(path, existing);
+			OpenIdeaSettingsPage.ResetEditorConfigStatus();
+
+			var added = OpenIdeaSettingsPage.UpdateEditorConfig(root);
+			Check(added.Success && added.Changed, "the explicit update did not report adding the fallback: " + added.Message);
+			Check(added.Message.Contains(".editorconfig"), "the update feedback does not mention .editorconfig: " + added.Message);
+			Check(File.ReadAllText(path).Contains("dotnet_diagnostic.IDE0051.severity = none"), "the explicit update did not write the fallback");
+			var addedView = OpenIdeaSettingsPage.Capture(root, "", false);
+			Check(addedView.EditorConfigStatus == added.Message && !addedView.EditorConfigStatusWarning, "the settings page did not show the update feedback");
+
+			var unchanged = OpenIdeaSettingsPage.UpdateEditorConfig(root);
+			Check(unchanged.Success && !unchanged.Changed, "a no-op update was reported as changed");
+			Check(unchanged.Message.Contains("up to date"), "a no-op update had no up-to-date feedback: " + unchanged.Message);
+			var unchangedView = OpenIdeaSettingsPage.Capture(root, "", false);
+			Check(unchangedView.EditorConfigStatus == unchanged.Message && !unchangedView.EditorConfigStatusWarning, "the settings page did not show the no-op feedback");
+
+			OpenIdeaAnalyzers.Enabled = true;
+			var removed = OpenIdeaSettingsPage.UpdateEditorConfig(root);
+			Check(removed.Success && removed.Changed, "the explicit update did not report removing the fallback: " + removed.Message);
+			Check(File.ReadAllText(path) == existing, "the explicit update did not restore the user's .editorconfig:\n" + File.ReadAllText(path));
+			var removedView = OpenIdeaSettingsPage.Capture(root, "", false);
+			Check(removedView.EditorConfigStatus == removed.Message && !removedView.EditorConfigStatusWarning, "the settings page did not show the removal feedback");
+
+			var missingRoot = OpenIdeaSettingsPage.UpdateEditorConfig("");
+			Check(!missingRoot.Success && missingRoot.Message.Contains("No Unity project"), "a missing project root had no failure feedback");
+		}
+		finally
+		{
+			PackageInfo.ForAssembly = null;
+			OpenIdeaSettings.FixGeneratedProjects = true;
+			OpenIdeaAnalyzers.Enabled = true;
+			OpenIdeaSettingsPage.ResetEditorConfigStatus();
+		}
+	}
+
+	static object InvokeMenuItem(string menuPath, bool validate)
+	{
+		var method = typeof(OpenIdeaMenu)
+			.GetMethods(BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic)
+			.SingleOrDefault(candidate => candidate.GetCustomAttributes(typeof(MenuItem), false)
+				.OfType<MenuItem>()
+				.Any(attribute => attribute.menuItem == menuPath && attribute.validate == validate));
+		Check(method != null, $"no {(validate ? "validation" : "command")} menu entry for '{menuPath}'");
+		return method.Invoke(null, null);
+	}
+
+	static void RegistersOpenIdeaMenuEntriesAndValidation()
+	{
+		Check(OpenIdeaMenu.MenuRoot == "OpenIDEA/Unity", "the menu root is not OpenIDEA/Unity");
+		NewProject();
+		PackageInfo.ForAssembly = new PackageInfo
+		{
+			documentationUrl = "https://example.test/openidea/unity",
+			resolvedPath = PackageRoot,
+		};
+		try
+		{
+			foreach (var path in new[]
+			{
+				OpenIdeaMenu.RegenerateProjectFilesMenu,
+				OpenIdeaMenu.UpdateEditorConfigMenu,
+				OpenIdeaMenu.OpenDocumentationMenu,
+			})
+			{
+				Check(path.StartsWith(OpenIdeaMenu.MenuRoot + "/", StringComparison.Ordinal), $"'{path}' is outside {OpenIdeaMenu.MenuRoot}");
+				Check((bool)InvokeMenuItem(path, true), $"the menu entry '{path}' is disabled");
+			}
+
+			var dataPath = Application.dataPath;
+			Application.dataPath = "";
+			try
+			{
+				Check(!(bool)InvokeMenuItem(OpenIdeaMenu.RegenerateProjectFilesMenu, true), "regeneration is enabled without a Unity project");
+				Check(!(bool)InvokeMenuItem(OpenIdeaMenu.UpdateEditorConfigMenu, true), "the .editorconfig update is enabled without a Unity project");
+			}
+			finally
+			{
+				Application.dataPath = dataPath;
+			}
+		}
+		finally
+		{
+			PackageInfo.ForAssembly = null;
+		}
+
+		Check(!(bool)InvokeMenuItem(OpenIdeaMenu.OpenDocumentationMenu, true), "documentation is enabled without a package");
+		Check(!OpenIdeaMenu.OpenDocumentation(), "documentation opened without a package");
+	}
+
+	static void MenuRegeneratesProjectFilesAndUpdatesEditorConfig()
+	{
+		NewPackageWithBundledAnalyzer();
+		OpenIdeaSettings.FixGeneratedProjects = true;
+		OpenIdeaAnalyzers.Enabled = false;
+		try
+		{
+			var root = NewProject(new ScriptCompilerOptions());
+			InvokeMenuItem(OpenIdeaMenu.RegenerateProjectFilesMenu, false);
+			Check(File.Exists(Path.Combine(root, "unity-app.slnx")), "the menu did not generate the solution");
+			Check(File.Exists(Path.Combine(root, "Assembly-CSharp.csproj")), "the menu did not generate the project files");
+
+			var path = Path.Combine(root, ".editorconfig");
+			const string existing = "root = true\n";
+			File.WriteAllText(path, existing);
+			InvokeMenuItem(OpenIdeaMenu.UpdateEditorConfigMenu, false);
+			Check(File.ReadAllText(path).Contains("dotnet_diagnostic.IDE0051.severity = none"), "the menu did not add the .editorconfig fallback");
+
+			OpenIdeaAnalyzers.Enabled = true;
+			InvokeMenuItem(OpenIdeaMenu.UpdateEditorConfigMenu, false);
+			Check(File.ReadAllText(path) == existing, "the menu did not remove the .editorconfig fallback:\n" + File.ReadAllText(path));
+		}
+		finally
+		{
+			PackageInfo.ForAssembly = null;
+			OpenIdeaSettings.FixGeneratedProjects = true;
+			OpenIdeaAnalyzers.Enabled = true;
+			OpenIdeaSettingsPage.ResetEditorConfigStatus();
+		}
+	}
+
+	static void MenuOpensPackageDocumentation()
+	{
+		const string documentationUrl = "https://example.test/openidea/unity";
+		PackageInfo.ForAssembly = new PackageInfo
+		{
+			documentationUrl = documentationUrl,
+			resolvedPath = PackageRoot,
+		};
+		try
+		{
+			var before = Application.OpenedURLs.Count;
+			InvokeMenuItem(OpenIdeaMenu.OpenDocumentationMenu, false);
+			Check(Application.OpenedURLs.Count == before + 1
+				&& Application.OpenedURLs[Application.OpenedURLs.Count - 1] == documentationUrl,
+				"the menu did not open the package documentation URL");
+		}
+		finally
+		{
+			PackageInfo.ForAssembly = null;
+		}
+
+		var dir = NewScratchFolder();
+		var readme = Path.Combine(dir, "README.md");
+		File.WriteAllText(readme, "# OpenIDEA Editor for Unity\n");
+		PackageInfo.ForAssembly = new PackageInfo { resolvedPath = dir };
+		try
+		{
+			var before = EditorUtility.OpenedWithDefaultApp.Count;
+			InvokeMenuItem(OpenIdeaMenu.OpenDocumentationMenu, false);
+			Check(EditorUtility.OpenedWithDefaultApp.Count == before + 1
+				&& EditorUtility.OpenedWithDefaultApp[EditorUtility.OpenedWithDefaultApp.Count - 1] == readme,
+				"the menu did not open the package README when no URL is configured");
+		}
+		finally
+		{
+			PackageInfo.ForAssembly = null;
+		}
+	}
+
+	static void ShowsInstallationAndMsBuildMessages()
+	{
+		var dir = NewScratchFolder();
+		var app = Path.Combine(dir, "OpenIDEA.app");
+		var binary = Path.Combine(app, "Contents", "MacOS", "openidea");
+		Directory.CreateDirectory(Path.GetDirectoryName(binary));
+		File.WriteAllText(binary, "");
+
+		var valid = OpenIdeaSettingsPage.Capture("", app, false);
+		Check(valid.InstallationPath == app, "the detected installation path was not shown");
+		Check(string.IsNullOrEmpty(valid.InstallationWarning), "a valid installation warned: " + valid.InstallationWarning);
+
+		var missing = OpenIdeaSettingsPage.Capture("", Path.Combine(dir, "Missing.app"), false);
+		Check(!string.IsNullOrEmpty(missing.InstallationWarning) && missing.InstallationWarning.Contains("not found"),
+			"a missing binary did not warn: " + missing.InstallationWarning);
+
+		var emptyApp = Path.Combine(dir, "Empty.app");
+		Directory.CreateDirectory(emptyApp);
+		var noBinary = OpenIdeaSettingsPage.Capture("", emptyApp, false);
+		Check(!string.IsNullOrEmpty(noBinary.InstallationWarning) && noBinary.InstallationWarning.Contains("openidea"),
+			"an app bundle without its binary did not warn: " + noBinary.InstallationWarning);
+
+		var none = OpenIdeaSettingsPage.Capture("", "", false);
+		Check(!string.IsNullOrEmpty(none.InstallationWarning), "no detected installation did not warn");
+
+		var msbuild = OpenIdeaSettingsPage.Capture("", app, true);
+		Check(msbuild.MsBuildConsumeOnly, "the MSBuild flag was not shown");
+		Check(msbuild.MsBuildExplanation == OpenIdeaSettingsPage.MsBuildConsumeOnlyMessage, "the MSBuild explanation differs from the displayed message");
+		Check(msbuild.MsBuildExplanation.Contains("consume-only") && msbuild.MsBuildExplanation.Contains(".csproj") && msbuild.MsBuildExplanation.Contains("analyzers"),
+			"the MSBuild explanation is not consume-only: " + msbuild.MsBuildExplanation);
+	}
+
+	static void DetectsMsBuildPipelineAndItsFallbacks()
+	{
+		var root = NewScratchFolder();
+		Directory.CreateDirectory(Path.Combine(root, "ProjectSettings"));
+		var settings = Path.Combine(root, "ProjectSettings", "EditorSettings.asset");
+		var entryProject = Path.Combine(root, MsBuildPipeline.EntryPointProject);
+		var msBuildDirectory = Path.Combine(root, "Library", "MSBuild");
+
+		var inactive = MsBuildPipeline.Detect(root);
+		Check(!inactive.IsActive && inactive.Source == MsBuildPipelineSource.None, "a clean project was detected as MSBuild");
+
+		File.WriteAllText(settings, "EditorSettings:\n  m_EnableMSBuildCompilationPipeline: 1\n");
+		var enabled = MsBuildPipeline.Detect(root);
+		Check(enabled.IsActive && enabled.Source == MsBuildPipelineSource.EditorSettings, "EditorSettings did not enable MSBuild mode");
+		Check(enabled.Strategy == ProjectGenerationStrategy.ConsumeOnly, "MSBuild mode did not select the consume-only strategy");
+
+		File.WriteAllText(entryProject, "");
+		Directory.CreateDirectory(msBuildDirectory);
+		File.WriteAllText(settings, "EditorSettings:\n  m_EnableMSBuildCompilationPipeline: 0\n");
+		Check(!MsBuildPipeline.Detect(root).IsActive, "an explicit EditorSettings false was overridden by old stage files");
+
+		File.WriteAllText(settings, "EditorSettings:\n  m_OtherSetting: 1\n");
+		var byEntryPoint = MsBuildPipeline.Detect(root);
+		Check(byEntryPoint.IsActive && byEntryPoint.Source == MsBuildPipelineSource.EntryPointProject,
+			"Main.EntryPoint.csproj was not a fallback signal");
+		File.Delete(entryProject);
+		var byDirectory = MsBuildPipeline.Detect(root);
+		Check(byDirectory.IsActive && byDirectory.Source == MsBuildPipelineSource.MsBuildDirectory,
+			"Library/MSBuild was not a fallback signal");
+		File.Delete(settings);
+		Check(MsBuildPipeline.Detect(root).Source == MsBuildPipelineSource.MsBuildDirectory, "the fallback changed when EditorSettings.asset was absent");
+
+		Check(MsBuildPipeline.TryReadEditorSettingsFlag("  m_EnableMSBuildCompilationPipeline: true\n", out var flag) && flag,
+			"a true setting was not recognized");
+		Check(MsBuildPipeline.TryReadEditorSettingsFlag("  m_EnableMSBuildCompilationPipeline: 0\n", out flag) && !flag,
+			"a false setting was not recognized");
+		Check(!MsBuildPipeline.TryReadEditorSettingsFlag("  m_OtherSetting: 1\n", out _),
+			"an unrelated setting was taken for the MSBuild switch");
+
+		var cacheRoot = NewScratchFolder();
+		Directory.CreateDirectory(Path.Combine(cacheRoot, "Assets"));
+		Directory.CreateDirectory(Path.Combine(cacheRoot, "ProjectSettings"));
+		Application.dataPath = Path.Combine(cacheRoot, "Assets");
+		MsBuildPipeline.Invalidate();
+		try
+		{
+			Check(!MsBuildPipeline.IsEnabled, "cached mode enabled without a signal");
+			File.WriteAllText(Path.Combine(cacheRoot, "ProjectSettings", "EditorSettings.asset"),
+				"EditorSettings:\n  m_EnableMSBuildCompilationPipeline: 1\n");
+			Check(!MsBuildPipeline.IsEnabled, "the cached detection changed before invalidation");
+
+			EditorApplication.NotifyProjectChanged();
+			Check(MsBuildPipeline.IsEnabled && MsBuildPipeline.Source == MsBuildPipelineSource.EditorSettings,
+				"projectChanged did not invalidate the cached detection");
+			Check(MsBuildPipeline.CleanupStaleGeneratedProjects().Removed.Length == 0, "cleanup ran on files that were not present");
+
+			File.Delete(Path.Combine(cacheRoot, "ProjectSettings", "EditorSettings.asset"));
+			MsBuildPipeline.Invalidate();
+			Check(!MsBuildPipeline.IsEnabled, "explicit invalidation did not clear the cache");
+		}
+		finally
+		{
+			MsBuildPipeline.Invalidate();
+		}
+	}
+
+	static void CleansOnlyStaleGeneratedFilesSafely()
+	{
+		const string marker = "<UnityProjectGenerator>Package</UnityProjectGenerator>";
+		var root = NewScratchFolder();
+		var projectName = Path.GetFileName(root);
+		Directory.CreateDirectory(Path.Combine(root, "Tools"));
+		File.WriteAllText(Path.Combine(root, "Generated.csproj"), "<Project>" + marker + "</Project>");
+		File.WriteAllText(Path.Combine(root, "OtherGenerated.csproj"), "<Project>" + marker + "</Project>");
+		File.WriteAllText(Path.Combine(root, "User.csproj"), "<Project><PropertyGroup /></Project>");
+		File.WriteAllText(Path.Combine(root, MsBuildPipeline.EntryPointProject), "<Project>" + marker + "</Project>");
+		File.WriteAllText(Path.Combine(root, "Assembly-CSharp.gen.csproj"), "<Project>" + marker + "</Project>");
+		File.WriteAllText(Path.Combine(root, "Tools", "Nested.csproj"), "<Project>" + marker + "</Project>");
+		File.WriteAllText(Path.Combine(root, projectName + ".slnx"), string.Join("\r\n", new[]
+		{
+			"<Solution>",
+			"  <Project Path=\"Generated.csproj\" />",
+			"  <Project Path=\"OtherGenerated.csproj\" />",
+			"</Solution>",
+			"",
+		}));
+
+		var result = MsBuildPipeline.CleanupStaleGeneratedProjects(root);
+		Check(result.Changed, "no stale generated files were removed");
+		Check(result.Removed.Contains("Generated.csproj") && result.Removed.Contains("OtherGenerated.csproj")
+			&& result.Removed.Contains(projectName + ".slnx"),
+			"the generated projects/solution were not removed: " + string.Join(", ", result.Removed));
+		Check(!File.Exists(Path.Combine(root, "Generated.csproj")) && !File.Exists(Path.Combine(root, "OtherGenerated.csproj"))
+			&& !File.Exists(Path.Combine(root, projectName + ".slnx")),
+			"a removed generated file still exists");
+		foreach (var kept in new[] { "User.csproj", MsBuildPipeline.EntryPointProject, "Assembly-CSharp.gen.csproj", Path.Combine("Tools", "Nested.csproj") })
+			Check(File.Exists(Path.Combine(root, kept)), kept + " was deleted");
+		Check(result.Kept.Contains("User.csproj") && result.Kept.Contains(MsBuildPipeline.EntryPointProject)
+			&& result.Kept.Contains("Assembly-CSharp.gen.csproj"), "kept files were not reported");
+		Check(File.ReadAllText(Path.Combine(root, MsBuildPipeline.EntryPointProject)).Contains(marker), "Main.EntryPoint.csproj was modified");
+
+		var second = MsBuildPipeline.CleanupStaleGeneratedProjects(root);
+		Check(!second.Changed, "a second cleanup removed more files: " + string.Join(", ", second.Removed));
+
+		// A solution that references a user/external project must be left alone.
+		var customRoot = NewScratchFolder();
+		var customName = Path.GetFileName(customRoot);
+		File.WriteAllText(Path.Combine(customRoot, "Generated.csproj"), "<Project>" + marker + "</Project>");
+		var customSolution = Path.Combine(customRoot, customName + ".slnx");
+		var customSolutionText = string.Join("\r\n", new[]
+		{
+			"<Solution>",
+			"  <Project Path=\"Generated.csproj\" />",
+			"  <Project Path=\"Tools/External.csproj\" />",
+			"</Solution>",
+			"",
+		});
+		File.WriteAllText(customSolution, customSolutionText);
+		var customResult = MsBuildPipeline.CleanupStaleGeneratedProjects(customRoot);
+		Check(customResult.Removed.SequenceEqual(new[] { "Generated.csproj" }), "the generated project was not cleaned next to a custom solution");
+		Check(File.ReadAllText(customSolution) == customSolutionText, "a solution with an external project was changed");
+
+		// A hand-written solution and project are never removed.
+		var userRoot = NewScratchFolder();
+		var userName = Path.GetFileName(userRoot);
+		File.WriteAllText(Path.Combine(userRoot, "User.csproj"), "<Project />");
+		var userSolution = Path.Combine(userRoot, userName + ".slnx");
+		File.WriteAllText(userSolution, "<Solution>\r\n  <Project Path=\"User.csproj\" />\r\n</Solution>\r\n");
+		var userResult = MsBuildPipeline.CleanupStaleGeneratedProjects(userRoot);
+		Check(!userResult.Changed && File.Exists(Path.Combine(userRoot, "User.csproj")) && File.Exists(userSolution),
+			"a user-authored project/solution was touched");
+
+		// A legacy generated .sln is cleaned, while one with an external project is kept.
+		var legacyRoot = NewScratchFolder();
+		var legacyName = Path.GetFileName(legacyRoot);
+		File.WriteAllText(Path.Combine(legacyRoot, "Legacy.csproj"), "<Project>" + marker + "</Project>");
+		var legacySolution = Path.Combine(legacyRoot, legacyName + ".sln");
+		File.WriteAllText(legacySolution, string.Join("\r\n", new[]
+		{
+			"Microsoft Visual Studio Solution File, Format Version 12.00",
+			"Project(\"{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}\") = \"Legacy\", \"Legacy.csproj\", \"{11111111-1111-1111-1111-111111111111}\"",
+			"EndProject",
+			"",
+		}));
+		var legacyResult = MsBuildPipeline.CleanupStaleGeneratedProjects(legacyRoot);
+		Check(legacyResult.Removed.Contains("Legacy.csproj") && legacyResult.Removed.Contains(legacyName + ".sln"),
+			"a generated legacy solution/project was not removed");
+		Check(!File.Exists(legacySolution), "the generated legacy solution still exists");
+
+		File.WriteAllText(Path.Combine(legacyRoot, "Legacy.csproj"), "<Project>" + marker + "</Project>");
+		File.WriteAllText(legacySolution, string.Join("\r\n", new[]
+		{
+			"Microsoft Visual Studio Solution File, Format Version 12.00",
+			"Project(\"{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}\") = \"Legacy\", \"Legacy.csproj\", \"{11111111-1111-1111-1111-111111111111}\"",
+			"EndProject",
+			"Project(\"{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}\") = \"External\", \"tools\\External.csproj\", \"{22222222-2222-2222-2222-222222222222}\"",
+			"EndProject",
+			"",
+		}));
+		var externalResult = MsBuildPipeline.CleanupStaleGeneratedProjects(legacyRoot);
+		Check(externalResult.Removed.SequenceEqual(new[] { "Legacy.csproj" }) && File.Exists(legacySolution),
+			"a legacy solution with an external project was removed");
+	}
+
+	static void RuntimeMsBuildModeIsConsumeOnlyAndCleansStaleProjects()
+	{
+		var previousFix = OpenIdeaSettings.FixGeneratedProjects;
+		var previousAnalyzers = OpenIdeaSettings.AnalyzerSetEnabled;
+		try
+		{
+			OpenIdeaSettings.FixGeneratedProjects = true;
+			OpenIdeaSettings.AnalyzerSetEnabled = true;
+			PackageInfo.ForAssembly = null;
+			var root = NewProject(new ScriptCompilerOptions());
+			var generator = NewGenerator();
+			generator.Sync();
+			Check(File.Exists(Path.Combine(root, "Assembly-CSharp.csproj")), "the initial legacy project was not generated");
+			Check(File.Exists(Path.Combine(root, "unity-app.slnx")), "the initial legacy solution was not generated");
+
+			var userProject = Path.Combine(root, "User.csproj");
+			File.WriteAllText(userProject, "<Project>user</Project>");
+			var userSolution = Path.Combine(root, "Manual.slnx");
+			File.WriteAllText(userSolution, "<Solution>\r\n  <Project Path=\"User.csproj\" />\r\n</Solution>\r\n");
+			var editorConfig = Path.Combine(root, ".editorconfig");
+			File.WriteAllText(editorConfig, "root = true\n");
+			var entryPoint = Path.Combine(root, MsBuildPipeline.EntryPointProject);
+			File.WriteAllText(entryPoint, "<Project />");
+
+			Directory.CreateDirectory(Path.Combine(root, "ProjectSettings"));
+			File.WriteAllText(Path.Combine(root, "ProjectSettings", "EditorSettings.asset"),
+				"EditorSettings:\n  m_EnableMSBuildCompilationPipeline: 1\n");
+			MsBuildPipeline.Invalidate();
+
+			Check(OpenIdeaSettingsPage.MsBuildConsumeOnly, "runtime MSBuild mode was not consume-only");
+			var view = OpenIdeaSettingsPage.Capture(root);
+			Check(view.MsBuildConsumeOnly && view.MsBuildExplanation == OpenIdeaSettingsPage.MsBuildConsumeOnlyMessage,
+				"the settings page did not show the runtime MSBuild consume-only message");
+			Check(!OpenIdeaMenu.CanRegenerateProjectFiles(), "regeneration stayed enabled in runtime MSBuild mode");
+			Check(!OpenIdeaMenu.CanUpdateEditorConfig(), "the .editorconfig update stayed enabled in runtime MSBuild mode");
+			Check(!OpenIdeaAnalyzers.SuppressUnusedMembers(), "analyzers suppress members in runtime MSBuild mode");
+
+			var update = OpenIdeaSettingsPage.UpdateEditorConfig(root);
+			Check(!update.Success && update.Message == OpenIdeaSettingsPage.MsBuildConsumeOnlyMessage,
+				"an explicit .editorconfig update ran in runtime MSBuild mode: " + update.Message);
+			Check(File.ReadAllText(editorConfig) == "root = true\n", "the .editorconfig was modified in runtime MSBuild mode");
+
+			generator.Sync();
+			Check(!File.Exists(Path.Combine(root, "Assembly-CSharp.csproj")), "a generated project was not cleaned in runtime MSBuild mode");
+			Check(!File.Exists(Path.Combine(root, "Game.Core.csproj")) && !File.Exists(Path.Combine(root, "unity-app.slnx")),
+				"a stale generated project/solution was left behind in runtime MSBuild mode");
+			Check(File.ReadAllText(userProject) == "<Project>user</Project>" && File.Exists(userSolution),
+				"a user project/solution was removed in runtime MSBuild mode");
+			Check(File.Exists(entryPoint), "Unity's entry point project was removed");
+			Check(File.ReadAllText(editorConfig) == "root = true\n", "Sync modified .editorconfig in runtime MSBuild mode");
+			Check(!generator.SyncIfNeeded(new[] { "Assets/Scripts/Enemy.cs" }, new string[0]),
+				"SyncIfNeeded claimed to sync in runtime MSBuild mode");
+
+			// The editor's sync entry points also clean stale files without generating replacements.
+			var editor = new OpenIdeaEditor();
+			foreach (var entry in new[] { "StaleFromSyncAll.csproj", "StaleFromSyncIfNeeded.csproj" })
+				File.WriteAllText(Path.Combine(root, entry), "<Project><UnityProjectGenerator>Package</UnityProjectGenerator></Project>");
+			editor.SyncAll();
+			Check(!File.Exists(Path.Combine(root, "StaleFromSyncAll.csproj")), "SyncAll did not clean a stale generated project");
+			editor.SyncIfNeeded(new string[0], new string[0], new string[0], new string[0], new string[0]);
+			Check(!File.Exists(Path.Combine(root, "StaleFromSyncIfNeeded.csproj")), "SyncIfNeeded did not clean a stale generated project");
+
+			File.WriteAllText(Path.Combine(root, "StaleFromRegenerate.csproj"),
+				"<Project><UnityProjectGenerator>Package</UnityProjectGenerator></Project>");
+			OpenIdeaEditor.RegenerateProjectFiles();
+			Check(!File.Exists(Path.Combine(root, "StaleFromRegenerate.csproj")), "RegenerateProjectFiles did not clean a stale generated project");
+			Check(!editor.OpenProject("Assets/Textures/Grass.png", -1, -1), "consume-only OpenProject claimed a texture");
+			Check(File.ReadAllText(userProject) == "<Project>user</Project>", "the user project was modified");
+		}
+		finally
+		{
+			PackageInfo.ForAssembly = null;
+			OpenIdeaSettings.FixGeneratedProjects = previousFix;
+			OpenIdeaSettings.AnalyzerSetEnabled = previousAnalyzers;
+			OpenIdeaSettingsPage.ResetEditorConfigStatus();
+			MsBuildPipeline.Invalidate();
 		}
 	}
 
